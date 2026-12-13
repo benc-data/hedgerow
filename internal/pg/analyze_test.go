@@ -270,7 +270,7 @@ func TestAnalyzeRejects(t *testing.T) {
 		if !strings.Contains(an.Reject, c.want) {
 			t.Errorf("%s: reason %q does not contain %q", c.sql, an.Reject, c.want)
 		}
-		if !strings.HasPrefix(an.SQL, "DO $hedgerow$") || !strings.Contains(an.SQL, "'0A000'") {
+		if !strings.HasPrefix(an.SQL, "DO $fpreject$") || !strings.Contains(an.SQL, "'0A000'") {
 			t.Errorf("%s: SQL = %s", c.sql, an.SQL)
 		}
 		for _, v := range []string{"'a%'", "'123'"} {
