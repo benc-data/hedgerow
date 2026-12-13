@@ -1,0 +1,28 @@
+version: "2"
+run:
+  timeout: 5m
+  build-tags:
+    - integration
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - unconvert
+  settings:
+    gosec:
+      excludes:
+        - G104 # unhandled errors are covered by errcheck
+        - G115 # integer conversions are bounds-checked by protocol framing code
+        - G304 # file paths come from the operator's policy file
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck]
+      - path: test/integration/
+        linters: [gosec, errcheck]
+formatters:
+  enable:
+    - gofmt

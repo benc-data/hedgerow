@@ -1,0 +1,177 @@
+// Package keys provides the root key from a local file or AWS KMS.
+package keys
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/aws-sdk-go-v2/service/kms/types"
+
+	"github.com/fieldveil/fieldveil/internal/policy"
+)
+
+// RootKeyLen is the size of the root key in bytes.
+const RootKeyLen = 32
+
+// KeyProvider supplies the root key. It is called once at startup and the
+// result is held in memory only.
+type KeyProvider interface {
+	RootKey(ctx context.Context) ([]byte, error)
+}
+
+// FromPolicy builds the provider the policy names.
+func FromPolicy(ctx context.Context, p *policy.Policy) (KeyProvider, error) {
+	switch p.Keys.Provider {
+	case "local":
+		return &LocalFile{Path: p.Keys.Local.RootKeyFile}, nil
+	case "aws-kms":
+		client, err := NewKMSClient(ctx, p.Keys.AWSKMS.Region, p.Keys.AWSKMS.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		return &AWSKMS{Client: client, KeyID: p.Keys.AWSKMS.KeyID, WrappedFile: p.Keys.AWSKMS.WrappedRootKeyFile}, nil
+	default:
+		return nil, fmt.Errorf("unknown key provider %q", p.Keys.Provider)
+	}
+}
+
+// LocalFile reads a base64 root key from a file with mode 0600 (or stricter).
+type LocalFile struct {
+	Path string
+}
+
+// RootKey implements KeyProvider.
+func (l *LocalFile) RootKey(context.Context) ([]byte, error) {
+	if err := checkPrivate(l.Path); err != nil {
+		return nil, err
+	}
+	return readB64(l.Path, RootKeyLen)
+}
+
+func checkPrivate(path string) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("root key file: %w", err)
+	}
+	if st.IsDir() {
+		return fmt.Errorf("root key file %s is a directory", path)
+	}
+	if perm := st.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("root key file %s has mode %#o; it must be 0600 (chmod 600 %s)", path, perm, path)
+	}
+	return nil
+}
+
+func readB64(path string, wantLen int) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read key file: %w", err)
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data)))
+	if err != nil {
+		return nil, fmt.Errorf("key file %s is not valid base64", path)
+	}
+	if wantLen > 0 && len(key) != wantLen {
+		return nil, fmt.Errorf("key file %s holds %d bytes, want %d", path, len(key), wantLen)
+	}
+	return key, nil
+}
+
+// writePrivate writes data to path with mode 0600, refusing to overwrite.
+func writePrivate(path string, data []byte) error {
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%s already exists; refusing to overwrite a key", path)
+		}
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// GenerateLocal writes a new random root key to path (mode 0600).
+func GenerateLocal(path string) error {
+	key := make([]byte, RootKeyLen)
+	if _, err := rand.Read(key); err != nil {
+		return err
+	}
+	return writePrivate(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"))
+}
+
+// KMSAPI is the subset of the KMS client used here.
+type KMSAPI interface {
+	GenerateDataKey(ctx context.Context, in *kms.GenerateDataKeyInput, opts ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error)
+	Decrypt(ctx context.Context, in *kms.DecryptInput, opts ...func(*kms.Options)) (*kms.DecryptOutput, error)
+}
+
+// NewKMSClient builds a KMS client from the default AWS configuration.
+// endpoint overrides the service URL (LocalStack); it may also come from
+// AWS_ENDPOINT_URL.
+func NewKMSClient(ctx context.Context, region, endpoint string) (*kms.Client, error) {
+	var opts []func(*config.LoadOptions) error
+	if region != "" {
+		opts = append(opts, config.WithRegion(region))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("aws config: %w", err)
+	}
+	return kms.NewFromConfig(cfg, func(o *kms.Options) {
+		if endpoint != "" {
+			o.BaseEndpoint = aws.String(endpoint)
+		}
+	}), nil
+}
+
+// AWSKMS unwraps a KMS-wrapped root key at startup.
+type AWSKMS struct {
+	Client      KMSAPI
+	KeyID       string
+	WrappedFile string
+}
+
+// RootKey implements KeyProvider.
+func (a *AWSKMS) RootKey(ctx context.Context) ([]byte, error) {
+	wrapped, err := readB64(a.WrappedFile, 0)
+	if err != nil {
+		return nil, err
+	}
+	out, err := a.Client.Decrypt(ctx, &kms.DecryptInput{CiphertextBlob: wrapped, KeyId: aws.String(a.KeyID)})
+	if err != nil {
+		return nil, fmt.Errorf("kms decrypt: %w", err)
+	}
+	if len(out.Plaintext) != RootKeyLen {
+		return nil, fmt.Errorf("kms returned a %d-byte key, want %d", len(out.Plaintext), RootKeyLen)
+	}
+	return out.Plaintext, nil
+}
+
+// GenerateKMS asks KMS for a new data key and saves only the wrapped copy.
+func GenerateKMS(ctx context.Context, client KMSAPI, keyID, path string) error {
+	out, err := client.GenerateDataKey(ctx, &kms.GenerateDataKeyInput{KeyId: aws.String(keyID), KeySpec: types.DataKeySpecAes256})
+	if err != nil {
+		return fmt.Errorf("kms generate data key: %w", err)
+	}
+	for i := range out.Plaintext {
+		out.Plaintext[i] = 0
+	}
+	return writePrivate(path, []byte(base64.StdEncoding.EncodeToString(out.CiphertextBlob)+"\n"))
+}

@@ -1,0 +1,10 @@
+/bin/
+/secrets/
+*.key
+*.key.wrapped
+.env
+*.jsonl
+/demo/out/
+__pycache__/
+node_modules/
+testdata/fuzz/*/cache

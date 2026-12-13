@@ -1,0 +1,52 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Unit tests
+        run: make test
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+      - name: Fuzz envelope parser (60s)
+        run: go test ./internal/crypto -run '^$' -fuzz FuzzParseEnvelope -fuzztime 60s
+
+  integration:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Driver dependencies
+        run: |
+          pip install -r demo/requirements.txt
+          npm --prefix test/integration/drivers/node ci
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Integration tests (testcontainers)
+        run: make integration
+
+  demo:
+    runs-on: ubuntu-latest
+    needs: integration
+    steps:
+      - uses: actions/checkout@v4
+      - name: make demo
+        run: make demo
