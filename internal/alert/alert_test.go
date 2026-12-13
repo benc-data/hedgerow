@@ -1,0 +1,69 @@
+package alert
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestWebhookDeliveryWithRetry(t *testing.T) {
+	var calls atomic.Int32
+	got := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		got <- m
+	}))
+	defer srv.Close()
+
+	d := NewDispatcher(slog.New(slog.NewJSONHandler(io.Discard, nil)), &Webhook{URL: srv.URL})
+	d.retries = []time.Duration{10 * time.Millisecond}
+	start := time.Now()
+	d.Emit(Event{Kind: KindCanary, Caller: "app_rw", Namespace: "public.users", Field: "email", Fingerprint: "abc", Action: "alert"})
+	select {
+	case m := <-got:
+		text, _ := m["text"].(string)
+		if !strings.Contains(text, "canary_read") || !strings.Contains(text, "public.users.email") {
+			t.Fatalf("text = %q", text)
+		}
+		if _, ok := m["event"].(map[string]any); !ok {
+			t.Fatal("missing structured event")
+		}
+		if time.Since(start) > time.Second {
+			t.Fatal("alert took more than one second")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no delivery")
+	}
+	d.Close()
+}
+
+func TestEmitNeverBlocks(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-block }))
+	defer srv.Close()
+	defer close(block)
+	d := NewDispatcher(slog.New(slog.NewJSONHandler(io.Discard, nil)), &Webhook{URL: srv.URL, Client: &http.Client{Timeout: 50 * time.Millisecond}})
+	d.retries = nil
+	start := time.Now()
+	for i := 0; i < 5000; i++ {
+		d.Emit(Event{Kind: KindCanary})
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("Emit blocked")
+	}
+	if d.Dropped() == 0 {
+		t.Fatal("expected drops when the queue is full")
+	}
+}

@@ -1,0 +1,99 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const sentinel = "LEAKCHECK-7f3a"
+
+// checkNoSentinel fails if any artefact contains the sentinel.
+func checkNoSentinel(t *testing.T, what, s string) {
+	t.Helper()
+	if strings.Contains(s, sentinel) || strings.Contains(strings.ToLower(s), strings.ToLower(sentinel)) {
+		i := strings.Index(strings.ToLower(s), strings.ToLower(sentinel))
+		lo, hi := max(0, i-120), min(len(s), i+60)
+		t.Errorf("sentinel found in %s: ...%s...", what, s[lo:hi])
+	}
+}
+
+func TestLeakPostgres(t *testing.T) {
+	db := newPGDB(t, usersDDL)
+	p := startProxy(t, db, proxyOpts{limit: 40})
+	ctx := context.Background()
+	c := connect(t, p.pgDSN(db, "app_rw", "app_rw"), pgx.QueryExecModeCacheStatement)
+	simple := connect(t, p.pgDSN(db, "app_rw", "app_rw"), pgx.QueryExecModeSimpleProtocol)
+	an := connect(t, p.pgDSN(db, "analytics", "analytics"), pgx.QueryExecModeCacheStatement)
+
+	// Plant a canary whose value carries the sentinel.
+	fe := p.fieldKeys(t, "public.users", "email", "lower_trim")
+	canary := sentinel + "-canary@canary.example.org"
+	env, _ := fe.EncryptCanary(canary)
+	admin := db.admin(t)
+	defer admin.Close(ctx)
+	if _, err := admin.Exec(ctx, "INSERT INTO users (email, email__bidx) VALUES ($1, $2)", env, fe.BlindIndex(canary)); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 5; i++ {
+		v := sentinel + "-" + string(rune('a'+i))
+		if _, err := c.Exec(ctx, "INSERT INTO users (email, ssn, full_name) VALUES ($1, $2, $3)", v+"@example.com", v, v+" Name"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := simple.Exec(ctx, "INSERT INTO users (email, ssn, full_name) VALUES ('"+v+"@lit.example.com', '"+v+"', '"+v+" Lit')"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = c.Exec(ctx, "SELECT * FROM users WHERE email = $1", sentinel+"-a@example.com")
+	_, _ = simple.Exec(ctx, "SELECT * FROM users WHERE email = '"+sentinel+"-a@example.com'")
+	_, _ = c.Exec(ctx, "SELECT id FROM users WHERE email LIKE $1", sentinel+"%")
+	_, _ = simple.Exec(ctx, "SELECT id FROM users WHERE email LIKE '"+sentinel+"%'")
+	_, _ = simple.Exec(ctx, "SELECT id FROM users WHERE ssn = '"+sentinel+"'")
+	_, _ = c.Exec(ctx, "UPDATE users SET full_name = $1 WHERE email = $2", sentinel+" Updated", sentinel+"-b@example.com")
+	_, _ = c.Exec(ctx, "SELECT email FROM users WHERE email = $1", canary)
+	_, _ = an.Exec(ctx, "SELECT email, ssn, full_name FROM users")
+	_, _ = c.Exec(ctx, "SELECT email, ssn, full_name FROM users") // exceeds the limit of 40
+	_, _ = simple.Exec(ctx, "SELECT email FROM users")
+
+	time.Sleep(300 * time.Millisecond) // let alerts flush
+	checkNoSentinel(t, "proxy logs", p.logs.String())
+	audit, _ := os.ReadFile(p.auditPath)
+	checkNoSentinel(t, "audit log", string(audit))
+	if len(audit) == 0 {
+		t.Error("audit log is empty")
+	}
+	alerts := strings.Join(p.alerts.all(), "\n")
+	checkNoSentinel(t, "alert payloads", alerts)
+	if !strings.Contains(alerts, "canary_read") {
+		t.Error("canary alert missing")
+	}
+
+	// Direct dump of the database.
+	if _, err := exec.LookPath("pg_dump"); err == nil {
+		out, err := exec.Command("pg_dump", "--data-only", db.adminDSN).CombinedOutput()
+		if err != nil {
+			t.Fatalf("pg_dump: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "enc:v1:") {
+			t.Fatal("pg_dump shows no ciphertext")
+		}
+		checkNoSentinel(t, "pg_dump", string(out))
+	} else {
+		rows, _ := admin.Query(ctx, "SELECT u::text FROM users u")
+		var all strings.Builder
+		for rows.Next() {
+			var s string
+			_ = rows.Scan(&s)
+			all.WriteString(s)
+		}
+		checkNoSentinel(t, "table contents", all.String())
+	}
+}

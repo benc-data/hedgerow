@@ -1,0 +1,9 @@
+{
+  "name": "fieldveil-driver-tests",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "mongodb": "^6.10.0",
+    "pg": "^8.13.0"
+  }
+}
