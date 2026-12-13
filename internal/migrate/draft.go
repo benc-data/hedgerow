@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"io"
 	"sort"
 	"strings"
@@ -21,7 +22,7 @@ type DraftInput struct {
 // as comments. It contains names and rates only.
 func WriteDraftPolicy(w io.Writer, in DraftInput) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Draft policy written by `fieldveil scan` on %s.\n", time.Now().UTC().Format(time.RFC3339))
+	fmt.Fprintf(&b, "# Draft policy written by `%s scan` on %s.\n", brand.CLI, time.Now().UTC().Format(time.RFC3339))
 	b.WriteString("# Review every entry. Start the proxy in observe mode and watch its log before switching to enforce.\n")
 	b.WriteString(`version: 1
 mode: observe
@@ -40,7 +41,7 @@ callers:
   "*": { default: ciphertext }
 `)
 	if len(in.PGFindings) > 0 {
-		fmt.Fprintf(&b, "postgres:\n  listen: 0.0.0.0:6432\n  upstream: %s\n  catalog_dsn_env: FIELDVEIL_PG_CATALOG_DSN\n  tables:\n", orDefault(in.PGUpstream, "postgres:5432"))
+		fmt.Fprintf(&b, "postgres:\n  listen: 0.0.0.0:6432\n  upstream: %s\n  catalog_dsn_env: %s\n  tables:\n", orDefault(in.PGUpstream, "postgres:5432"), brand.Env("PG_CATALOG_DSN"))
 		byTable := group(in.PGFindings)
 		for _, ns := range sortedNS(byTable) {
 			pk, ok := in.PGPrimaryKeys[ns]

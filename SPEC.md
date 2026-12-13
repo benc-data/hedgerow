@@ -4,15 +4,15 @@ Dec 13, 2026 · @Benjamin Cunningham
 
 ## Overview and prototype scope
 
-Build **Fieldveil**, an open-source proxy that sits between apps and PostgreSQL or MongoDB. It encrypts configured fields, keeps exact-match lookups working, and alerts when a decoy record is read. The prototype is done when `make demo` runs the scenario below end to end.
+Build **Hedgerow**, an open-source proxy that sits between apps and PostgreSQL or MongoDB. It encrypts configured fields, keeps exact-match lookups working, and alerts when a decoy record is read. The prototype is done when `make demo` runs the scenario below end to end.
 
-Fieldveil is a working name. It appears only in the Go module path, binary names and docs; the ciphertext prefix is name-neutral, so a rename never touches stored data.
+Hedgerow is a working name. It appears only in the Go module path, binary names and docs; the ciphertext prefix is name-neutral, so a rename never touches stored data.
 
 How to use this plan: export this doc as Markdown, save it as `SPEC.md` in an empty Git repository, and open Claude Code there. The last section has the prompts to give it.
 
 ### The demo the prototype must pass
 
-1. A sample web app creates users and looks them up by email through the proxy, on PostgreSQL and on MongoDB, with no Fieldveil-specific code.
+1. A sample web app creates users and looks them up by email through the proxy, on PostgreSQL and on MongoDB, with no Hedgerow-specific code.
 2. A `pg_dump` and a `mongodump` taken directly from the databases show only ciphertext in protected fields.
 3. The migration CLI converts an existing plaintext table and collection while the app keeps running, and `rollback` restores the plaintext.
 4. Reading a canary record sends a webhook alert within one second. An analytics user sees masked values, and bulk decryption above a set limit is blocked.
@@ -39,15 +39,15 @@ When a query needs something below on a protected field, the proxy rejects it wi
 
 ## Architecture and tech stack
 
-Two Go binaries share one set of internal packages: `fieldveil-proxy` handles live traffic, and `fieldveil` (the CLI) handles scanning, migration and decoys. Both read the same policy file and key provider.
+Two Go binaries share one set of internal packages: `hedgerow-proxy` handles live traffic, and `hedgerow` (the CLI) handles scanning, migration and decoys. Both read the same policy file and key provider.
 
 ```text
-  app (unchanged) ──SQL / OP_MSG──► fieldveil-proxy ──► PostgreSQL or MongoDB
+  app (unchanged) ──SQL / OP_MSG──► hedgerow-proxy ──► PostgreSQL or MongoDB
                                        │   │   │          (stores ciphertext + __bidx)
              key provider ◄── root key ─┘   │   └──► audit log (JSON lines, no values)
              (local file or AWS KMS)         └──────► alert sink (webhook, Slack-compatible)
 
-  fieldveil CLI ── scan | prepare | backfill | verify | rollback | decoy | keygen ──► databases (direct)
+  hedgerow CLI ── scan | prepare | backfill | verify | rollback | decoy | keygen ──► databases (direct)
 ```
 
 The proxy keeps one upstream connection per client connection. It is stateless apart from in-memory caches: the catalog map, parsed-statement cache and prepared-statement plans.
@@ -72,10 +72,10 @@ The proxy keeps one upstream connection per client connection. It is stateless a
 Use this layout so each milestone lands in predictable places.
 
 ```text
-fieldveil/
+hedgerow/
   cmd/
-    fieldveil-proxy/main.go     # proxy entry point
-    fieldveil/main.go           # CLI: scan, prepare, backfill, verify, rollback, decoy, keygen
+    hedgerow-proxy/main.go     # proxy entry point
+    hedgerow/main.go           # CLI: scan, prepare, backfill, verify, rollback, decoy, keygen
   internal/
     policy/                   # policy.yaml types, loading, validation
     crypto/                   # envelope, key derivation, blind index, masking
@@ -118,7 +118,7 @@ keys:
   local:
     root_key_file: ./secrets/root.key      # 32 random bytes, base64; file mode must be 0600
   aws_kms:
-    key_id: alias/fieldveil-root
+    key_id: alias/hedgerow-root
     wrapped_root_key_file: ./secrets/root.key.wrapped
 
 alerts:
@@ -126,7 +126,7 @@ alerts:
   on_canary: alert         # alert | alert_and_block
 
 audit:
-  path: /var/log/fieldveil/audit.jsonl
+  path: /var/log/hedgerow/audit.jsonl
 
 canary:
   email_domain: canary.example.org   # a domain you control; never a real person's address
@@ -139,7 +139,7 @@ callers:                   # keyed by database user name
 postgres:
   listen: 0.0.0.0:6432
   upstream: postgres:5432
-  catalog_dsn_env: FIELDVEIL_PG_CATALOG_DSN    # read-only login used to load table metadata
+  catalog_dsn_env: HEDGEROW_PG_CATALOG_DSN    # read-only login used to load table metadata
   tables:
     public.users:
       primary_key: id
@@ -204,8 +204,8 @@ type KeyProvider interface {
 }
 ```
 
-- **local:** reads a base64 file and refuses to start unless the file mode is 0600. `fieldveil keygen` writes it.
-- **aws-kms:** `fieldveil keygen --provider aws-kms` calls `GenerateDataKey` and saves only the wrapped key; the proxy calls `Decrypt` at startup. Test against LocalStack.
+- **local:** reads a base64 file and refuses to start unless the file mode is 0600. `hedgerow keygen` writes it.
+- **aws-kms:** `hedgerow keygen --provider aws-kms` calls `GenerateDataKey` and saves only the wrapped key; the proxy calls `Decrypt` at startup. Test against LocalStack.
 
 ### Masking
 
@@ -262,7 +262,7 @@ Deparse the edited AST and forward the new SQL. In `mode: observe`, forward the 
 
 ### Errors the proxy raises itself
 
-Let PostgreSQL raise the error itself, so the transaction state seen by the client and the server never drifts apart. Replace a rejected statement with `DO $$BEGIN RAISE EXCEPTION USING ERRCODE = '0A000', MESSAGE = 'fieldveil: <reason naming the column>'; END$$` and forward that. The server then sends the `ErrorResponse`, marks any open transaction as failed and sends the correct `ReadyForQuery`.
+Let PostgreSQL raise the error itself, so the transaction state seen by the client and the server never drifts apart. Replace a rejected statement with `DO $$BEGIN RAISE EXCEPTION USING ERRCODE = '0A000', MESSAGE = 'hedgerow: <reason naming the column>'; END$$` and forward that. The server then sends the `ErrorResponse`, marks any open transaction as failed and sends the correct `ReadyForQuery`.
 
 - Simple query: substitute the statement text.
 - Extended query: substitute it in `Parse` and send the server a `Bind` with zero parameters in place of the client's. Answer the client's `Describe` with its original parameter count, so drivers don't fail on a count mismatch before the real error arrives.
@@ -308,16 +308,16 @@ In every returned document, decrypt protected paths, apply the caller's rule and
 
 ## Migration CLI
 
-The `fieldveil` CLI converts a live database in place and can always undo it. It connects directly to the database with the same key provider as the proxy. Every command is idempotent and resumable, and none ever prints a sampled or protected value.
+The `hedgerow` CLI converts a live database in place and can always undo it. It connects directly to the database with the same key provider as the proxy. Every command is idempotent and resumable, and none ever prints a sampled or protected value.
 
 | Command | PostgreSQL | MongoDB |
 | --- | --- | --- |
 | `keygen` | Writes the local root key (mode 0600) or a KMS-wrapped key | Same |
 | `scan --sample 1000 --out policy.yaml` | Samples text columns and flags emails, US SSNs, phone numbers, card numbers (Luhn-checked) and name-like column names; writes a draft policy with match rates as comments | Samples string fields across documents, same detectors |
-| `prepare` | Records original types and constraints in a `fieldveil_meta` table; widens protected columns to `text`; adds `<col>__bidx text`; builds bidx indexes `CONCURRENTLY`; moves any unique constraint from the column to its bidx index | Creates an index on each `__bidx` path, unique where the original index was |
+| `prepare` | Records original types and constraints in a `field_protection_meta` table; widens protected columns to `text`; adds `<col>__bidx text`; builds bidx indexes `CONCURRENTLY`; moves any unique constraint from the column to its bidx index | Creates an index on each `__bidx` path, unique where the original index was |
 | `backfill --batch 500 --pause 50ms` | Loops over rows whose value lacks the `enc:v1:` prefix, in primary-key order; each update applies only if the value still equals what was read | Same, by `_id`, with the old value in the update filter |
 | `verify` | Counts remaining plaintext (must be 0); decrypts a random sample and checks each bidx matches | Same |
-| `rollback` | Decrypts everything, drops bidx columns and indexes, restores types and constraints from `fieldveil_meta` | Decrypts everything, drops `__bidx` fields and indexes |
+| `rollback` | Decrypts everything, drops bidx columns and indexes, restores types and constraints from `field_protection_meta` | Decrypts everything, drops `__bidx` fields and indexes |
 | `decoy plant / list / remove` | Inserts or removes canary rows (next section) | Same for documents |
 
 Long-running commands print progress as rows done, rows remaining and rate, so a long backfill can be watched.
@@ -336,7 +336,7 @@ Decoys exist to detect theft, not to hide real data, so a handful per table is e
 
 ### Canary records
 
-- `fieldveil decoy plant --table public.users --count 5` (or `--collection app.customers`) inserts realistic fake rows. Non-protected required columns get plausible values from gofakeit.
+- `hedgerow decoy plant --table public.users --count 5` (or `--collection app.customers`) inserts realistic fake rows. Non-protected required columns get plausible values from gofakeit.
 - Protected values are encrypted with the **canary key**; blind indexes use the normal key. In a dump, canary rows are indistinguishable from real ones.
 - Generated values must never belong to a real person: emails on the policy's `canary.email_domain`, phone numbers in the 555-0100 to 555-0199 range reserved for fiction, and SSN-shaped values with an area number the SSA never issues, such as 666.
 - Nothing records which rows are canaries. The proxy recognises them only because they decrypt with the canary key.

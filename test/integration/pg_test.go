@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/fieldveil/fieldveil/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/crypto"
 )
 
 var execModes = map[string]pgx.QueryExecMode{
@@ -219,7 +219,7 @@ func TestPGRejections(t *testing.T) {
 				}
 				_, err := c.Exec(ctx, r.sql)
 				var pe *pgconn.PgError
-				if !errors.As(err, &pe) || pe.Code != "0A000" || !strings.Contains(pe.Message, r.col) || !strings.HasPrefix(pe.Message, "fieldveil: ") {
+				if !errors.As(err, &pe) || pe.Code != "0A000" || !strings.Contains(pe.Message, r.col) || !strings.HasPrefix(pe.Message, "hedgerow: ") {
 					t.Errorf("%s: got %v", r.sql, err)
 				}
 				// The session stays usable.
@@ -319,7 +319,7 @@ func TestPGCanaryAlertAndLimit(t *testing.T) {
 	p := startProxy(t, db, proxyOpts{limit: 50})
 	ctx := context.Background()
 
-	// Plant a canary row directly, the way `fieldveil decoy plant` does.
+	// Plant a canary row directly, the way `hedgerow decoy plant` does.
 	fe := p.fieldKeys(t, "public.users", "email", "lower_trim")
 	env, _ := fe.EncryptCanary("decoy.one@canary.example.org")
 	admin := db.admin(t)

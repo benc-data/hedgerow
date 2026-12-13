@@ -8,7 +8,7 @@ import (
 	"net"
 	"sync"
 
-	"github.com/fieldveil/fieldveil/internal/protect"
+	"github.com/benc-data/hedgerow/internal/protect"
 )
 
 // Server accepts client connections and proxies each to the upstream

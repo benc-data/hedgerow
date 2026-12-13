@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"io"
 	"log/slog"
 	"net"
@@ -14,8 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgproto3"
 
-	"github.com/fieldveil/fieldveil/internal/policy"
-	"github.com/fieldveil/fieldveil/internal/protect"
+	"github.com/benc-data/hedgerow/internal/policy"
+	"github.com/benc-data/hedgerow/internal/protect"
 )
 
 const bufSize = 64 << 10
@@ -167,12 +168,12 @@ func (s *session) startup() error {
 			dbname = params["user"]
 		}
 		if want := s.srv.cat.Database(); want != "" && dbname != want {
-			s.sendFatal("3D000", "fieldveil: this proxy serves database "+want+" only")
+			s.sendFatal("3D000", brand.Prefix+"this proxy serves database "+want+" only")
 			return fmt.Errorf("client asked for database %q; proxy serves %q", dbname, want)
 		}
 		up, err := net.DialTimeout("tcp", s.srv.upstream, 10*time.Second)
 		if err != nil {
-			s.sendFatal("08006", "fieldveil: upstream database is unreachable")
+			s.sendFatal("08006", brand.Prefix+"upstream database is unreachable")
 			return err
 		}
 		s.server = up
@@ -452,7 +453,7 @@ func (s *session) handleBind(b *pgproto3.Bind) error {
 // so PostgreSQL reports the error when the portal is executed.
 func (s *session) rejectBind(b *pgproto3.Bind, portal *portalState, code, reason string) error {
 	s.log.Info("bind rejected", "reason", reason)
-	name := "__fieldveil_reject"
+	name := "__fp_reject"
 	s.push(&pending{kind: pendSyntheticClose})
 	if err := s.sendServer(&pgproto3.Close{ObjectType: 'S', Name: name}); err != nil {
 		return err
@@ -815,9 +816,9 @@ func (s *session) transformRow(plan *rowPlan, body []byte) (bool, []byte, error)
 			return false, nil, errors.New("connection closed after canary read")
 		}
 		if rerr != nil {
-			code, msg := codeDataCorrupted, "fieldveil: a protected value in "+c.ref.Key()+" failed authentication"
+			code, msg := codeDataCorrupted, brand.Prefix+"a protected value in "+c.ref.Key()+" failed authentication"
 			if errors.Is(rerr, protect.ErrLimit) {
-				code, msg = codeLimitExceeded, "fieldveil: decrypt limit exceeded for caller "+s.ps.Caller()+"; try again later"
+				code, msg = codeLimitExceeded, brand.Prefix+"decrypt limit exceeded for caller "+s.ps.Caller()+"; try again later"
 			}
 			s.finishTally()
 			if err := s.injectError(code, msg); err != nil {

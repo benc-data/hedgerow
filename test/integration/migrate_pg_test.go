@@ -15,9 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/decoy"
-	"github.com/fieldveil/fieldveil/internal/migrate"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/decoy"
+	"github.com/benc-data/hedgerow/internal/migrate"
 )
 
 const plainUsersDDL = `
@@ -48,7 +48,7 @@ func seedRows(t *testing.T, db *pgDB, n int) {
 }
 
 func rowCount() int {
-	if s := os.Getenv("FIELDVEIL_TEST_ROWS"); s != "" {
+	if s := os.Getenv("HEDGEROW_TEST_ROWS"); s != "" {
 		n, _ := strconv.Atoi(s)
 		return n
 	}
@@ -232,9 +232,9 @@ func TestPGMigrationLifecycle(t *testing.T) {
 		t.Fatal("unique constraint not restored")
 	}
 	var metaLeft bool
-	_ = admin.QueryRow(ctx, `SELECT to_regclass('fieldveil_meta') IS NOT NULL`).Scan(&metaLeft)
+	_ = admin.QueryRow(ctx, `SELECT to_regclass('field_protection_meta') IS NOT NULL`).Scan(&metaLeft)
 	if metaLeft {
-		t.Fatal("fieldveil_meta not cleaned up")
+		t.Fatal("field_protection_meta not cleaned up")
 	}
 	var envelopes, canaries int
 	_ = admin.QueryRow(ctx, `SELECT count(*) FROM users WHERE email LIKE 'enc:v1:%' OR ssn LIKE 'enc:v1:%' OR full_name LIKE 'enc:v1:%'`).Scan(&envelopes)

@@ -16,7 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
 // RootKeyLen is the size of the root key in bytes.

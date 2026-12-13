@@ -1,4 +1,4 @@
-// Command fieldveil-proxy sits between applications and PostgreSQL or
+// Command hedgerow-proxy sits between applications and PostgreSQL or
 // MongoDB, encrypting configured fields.
 package main
 
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"log/slog"
 	"net"
 	"os"
@@ -15,15 +16,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fieldveil/fieldveil/internal/access"
-	"github.com/fieldveil/fieldveil/internal/alert"
-	"github.com/fieldveil/fieldveil/internal/audit"
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/keys"
-	"github.com/fieldveil/fieldveil/internal/mongo"
-	"github.com/fieldveil/fieldveil/internal/pg"
-	"github.com/fieldveil/fieldveil/internal/policy"
-	"github.com/fieldveil/fieldveil/internal/protect"
+	"github.com/benc-data/hedgerow/internal/access"
+	"github.com/benc-data/hedgerow/internal/alert"
+	"github.com/benc-data/hedgerow/internal/audit"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/keys"
+	"github.com/benc-data/hedgerow/internal/mongo"
+	"github.com/benc-data/hedgerow/internal/pg"
+	"github.com/benc-data/hedgerow/internal/policy"
+	"github.com/benc-data/hedgerow/internal/protect"
 )
 
 func main() {
@@ -38,7 +39,7 @@ func main() {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	if err := run(*policyPath, log); err != nil {
-		log.Error("fieldveil-proxy stopped", "err", err)
+		log.Error(brand.Proxy+" stopped", "err", err)
 		os.Exit(1)
 	}
 }

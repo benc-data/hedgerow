@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
 // Env carries what decoy commands need.

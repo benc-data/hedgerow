@@ -11,7 +11,7 @@ import (
 )
 
 func python() string {
-	if p := os.Getenv("FIELDVEIL_TEST_PYTHON"); p != "" {
+	if p := os.Getenv("HEDGEROW_TEST_PYTHON"); p != "" {
 		return p
 	}
 	return "python3"

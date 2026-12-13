@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -37,8 +38,8 @@ type Event struct {
 
 // Text renders the Slack message line.
 func (e Event) Text() string {
-	return fmt.Sprintf("fieldveil %s: caller=%s user=%s client=%s field=%s.%s statement=%s action=%s at %s",
-		e.Kind, e.Caller, e.User, e.ClientAddr, e.Namespace, e.Field, e.Fingerprint, e.Action, e.Time.Format(time.RFC3339Nano))
+	return fmt.Sprintf("%s %s: caller=%s user=%s client=%s field=%s.%s statement=%s action=%s at %s",
+		brand.Name, e.Kind, e.Caller, e.User, e.ClientAddr, e.Namespace, e.Field, e.Fingerprint, e.Action, e.Time.Format(time.RFC3339Nano))
 }
 
 // Sink receives alerts.

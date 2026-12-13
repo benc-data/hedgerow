@@ -1,5 +1,5 @@
-// Command fieldveil scans, migrates and plants decoys in databases protected
-// by fieldveil-proxy. It connects to the databases directly and never prints
+// Command hedgerow scans, migrates and plants decoys in databases protected
+// by hedgerow-proxy. It connects to the databases directly and never prints
 // a protected value.
 package main
 
@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,11 +18,11 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/decoy"
-	"github.com/fieldveil/fieldveil/internal/keys"
-	"github.com/fieldveil/fieldveil/internal/migrate"
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/decoy"
+	"github.com/benc-data/hedgerow/internal/keys"
+	"github.com/benc-data/hedgerow/internal/migrate"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
 type globals struct {
@@ -51,15 +52,15 @@ func envOr(name, def string) string {
 func newRoot() *cobra.Command {
 	g := &globals{}
 	root := &cobra.Command{
-		Use:           "fieldveil",
-		Short:         "Scan, migrate and plant decoys for fieldveil-protected databases",
+		Use:           brand.CLI,
+		Short:         "Scan, migrate and plant decoys for " + brand.Name + "-protected databases",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	pf := root.PersistentFlags()
-	pf.StringVar(&g.policyPath, "policy", envOr("FIELDVEIL_POLICY", "policy.yaml"), "policy file (env FIELDVEIL_POLICY)")
-	pf.StringVar(&g.pgDSN, "pg-dsn", os.Getenv("FIELDVEIL_PG_DSN"), "PostgreSQL DSN with DDL rights (env FIELDVEIL_PG_DSN)")
-	pf.StringVar(&g.mongoURI, "mongo-uri", os.Getenv("FIELDVEIL_MONGO_URI"), "MongoDB URI (env FIELDVEIL_MONGO_URI)")
+	pf.StringVar(&g.policyPath, "policy", envOr(brand.Env("POLICY"), "policy.yaml"), "policy file (env "+brand.Env("POLICY")+")")
+	pf.StringVar(&g.pgDSN, "pg-dsn", os.Getenv(brand.Env("PG_DSN")), "PostgreSQL DSN with DDL rights (env "+brand.Env("PG_DSN")+")")
+	pf.StringVar(&g.mongoURI, "mongo-uri", os.Getenv(brand.Env("MONGO_URI")), "MongoDB URI (env "+brand.Env("MONGO_URI")+")")
 
 	target := func(c *cobra.Command) {
 		c.Flags().StringVar(&g.table, "table", "", "only this PostgreSQL table (schema.table)")
@@ -173,14 +174,14 @@ func (g *globals) load(ctx context.Context) (*policy.Policy, *crypto.Keyring, er
 
 func (g *globals) pgConn(ctx context.Context) (*pgx.Conn, error) {
 	if g.pgDSN == "" {
-		return nil, errors.New("set --pg-dsn or FIELDVEIL_PG_DSN (a direct connection, not the proxy)")
+		return nil, fmt.Errorf("set --pg-dsn or %s (a direct connection, not the proxy)", brand.Env("PG_DSN"))
 	}
 	return pgx.Connect(ctx, g.pgDSN)
 }
 
 func (g *globals) mongoClient(ctx context.Context) (*mongo.Client, error) {
 	if g.mongoURI == "" {
-		return nil, errors.New("set --mongo-uri or FIELDVEIL_MONGO_URI (a direct connection, not the proxy)")
+		return nil, fmt.Errorf("set --mongo-uri or %s (a direct connection, not the proxy)", brand.Env("MONGO_URI"))
 	}
 	c, err := mongo.Connect(options.Client().ApplyURI(g.mongoURI))
 	if err != nil {

@@ -6,8 +6,8 @@ export CGO_ENABLED := 1
 .PHONY: build test lint keygen demo integration fuzz leaktest bench clean compose-up compose-down
 
 build:
-	$(GO) build -o $(BIN)/fieldveil-proxy ./cmd/fieldveil-proxy
-	$(GO) build -o $(BIN)/fieldveil ./cmd/fieldveil
+	$(GO) build -o $(BIN)/hedgerow-proxy ./cmd/hedgerow-proxy
+	$(GO) build -o $(BIN)/hedgerow ./cmd/hedgerow
 	$(GO) build -o $(BIN)/alert-sink ./cmd/alert-sink
 
 test:
@@ -20,7 +20,7 @@ lint:
 keygen: build
 	@mkdir -p secrets
 	@if [ -f secrets/root.key ]; then echo "secrets/root.key already exists; not overwriting"; \
-	else $(BIN)/fieldveil keygen --provider local --out secrets/root.key; fi
+	else $(BIN)/hedgerow keygen --provider local --out secrets/root.key; fi
 
 integration:
 	$(GO) test -tags integration -count=1 -timeout 20m ./test/integration/...

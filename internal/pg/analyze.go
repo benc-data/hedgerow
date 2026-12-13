@@ -3,6 +3,7 @@ package pg
 import (
 	"container/list"
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,8 +11,8 @@ import (
 	pg_query "github.com/pganalyze/pg_query_go/v6"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
 // ParamKind says how a parameter value is transformed on Bind.
@@ -88,8 +89,8 @@ func NewAnalyzer(pol *policy.Policy, keys *crypto.Keyring, columns ColumnLister)
 
 // RejectSQL builds the statement that makes PostgreSQL raise reason.
 func RejectSQL(code, reason string) string {
-	msg := strings.ReplaceAll("fieldveil: "+reason, "'", "''")
-	return "DO $fieldveil$BEGIN RAISE EXCEPTION USING ERRCODE = '" + code + "', MESSAGE = '" + msg + "'; END$fieldveil$"
+	msg := strings.ReplaceAll(brand.Prefix+reason, "'", "''")
+	return "DO $fpreject$BEGIN RAISE EXCEPTION USING ERRCODE = '" + code + "', MESSAGE = '" + msg + "'; END$fpreject$"
 }
 
 // Analyze returns the analysis for sql, where declared is the number of

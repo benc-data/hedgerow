@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
-const metaTable = "fieldveil_meta"
+const metaTable = "field_protection_meta"
 
 // PGTables returns the protected tables to act on: all of them, or the
 // one named by filter.
@@ -765,7 +765,7 @@ func PGScan(ctx context.Context, conn *pgx.Conn, sample int) ([]Finding, map[str
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
 		  AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
-		  AND c.relname <> 'fieldveil_meta' AND a.attname NOT LIKE '%\_\_bidx'
+		  AND c.relname <> 'field_protection_meta' AND a.attname NOT LIKE '%\_\_bidx'
 		  AND a.atttypid IN ('text'::regtype, 'varchar'::regtype, 'bpchar'::regtype)
 		ORDER BY 1, a.attnum`)
 	if err != nil {

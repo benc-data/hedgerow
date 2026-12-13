@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Fieldveil is a field-encrypting proxy for PostgreSQL and MongoDB. `SPEC.md` is the build plan and the
+Hedgerow is a field-encrypting proxy for PostgreSQL and MongoDB. `SPEC.md` is the build plan and the
 source of truth for behaviour; read the relevant section before changing a package.
 
 ## Ground rules
@@ -16,7 +16,7 @@ source of truth for behaviour; read the relevant section before changing a packa
 
 ## Layout
 
-- `cmd/fieldveil-proxy` proxy entry point; `cmd/fieldveil` CLI; `cmd/alert-sink` demo webhook receiver.
+- `cmd/hedgerow-proxy` proxy entry point; `cmd/hedgerow` CLI; `cmd/alert-sink` demo webhook receiver.
 - `internal/policy` policy file; `internal/crypto` envelope, HKDF, blind index, masks; `internal/keys` key providers.
 - `internal/protect` shared per-statement decrypt/view/canary/rate-limit logic used by both proxies.
 - `internal/pg`, `internal/mongo` wire-protocol proxies; `internal/migrate` CLI commands; `internal/decoy` canaries.
@@ -25,6 +25,6 @@ source of truth for behaviour; read the relevant section before changing a packa
 ## Running tests
 
 - `make test` runs unit tests. Integration tests live in `test/integration` behind the `integration` build tag:
-  `make integration`. They use testcontainers, or an existing server when `FIELDVEIL_TEST_PG_DSN` /
-  `FIELDVEIL_TEST_MONGO_URI` is set (superuser DSN / URI with credentials).
+  `make integration`. They use testcontainers, or an existing server when `HEDGEROW_TEST_PG_DSN` /
+  `HEDGEROW_TEST_MONGO_URI` is set (superuser DSN / URI with credentials).
 - `pg_query_go` needs cgo; keep `CGO_ENABLED=1`.

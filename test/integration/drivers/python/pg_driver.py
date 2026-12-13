@@ -1,4 +1,4 @@
-"""psycopg 3 and SQLAlchemy through the fieldveil proxy. Prints OK on success."""
+"""psycopg 3 and SQLAlchemy through the hedgerow proxy. Prints OK on success."""
 import os
 import sys
 import uuid

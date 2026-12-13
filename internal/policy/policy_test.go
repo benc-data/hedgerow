@@ -26,7 +26,7 @@ callers:
 postgres:
   listen: 0.0.0.0:6432
   upstream: postgres:5432
-  catalog_dsn_env: FIELDVEIL_PG_CATALOG_DSN
+  catalog_dsn_env: HEDGEROW_PG_CATALOG_DSN
   tables:
     public.users:
       primary_key: id

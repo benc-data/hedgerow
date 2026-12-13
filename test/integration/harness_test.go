@@ -1,8 +1,8 @@
 //go:build integration
 
-// Package integration runs fieldveil against real databases. It uses
-// testcontainers, or existing servers when FIELDVEIL_TEST_PG_DSN (a
-// superuser DSN) and FIELDVEIL_TEST_MONGO_URI are set.
+// Package integration runs hedgerow against real databases. It uses
+// testcontainers, or existing servers when HEDGEROW_TEST_PG_DSN (a
+// superuser DSN) and HEDGEROW_TEST_MONGO_URI are set.
 package integration
 
 import (
@@ -32,14 +32,14 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/fieldveil/fieldveil/internal/access"
-	"github.com/fieldveil/fieldveil/internal/alert"
-	"github.com/fieldveil/fieldveil/internal/audit"
-	"github.com/fieldveil/fieldveil/internal/crypto"
-	"github.com/fieldveil/fieldveil/internal/mongo"
-	"github.com/fieldveil/fieldveil/internal/pg"
-	"github.com/fieldveil/fieldveil/internal/policy"
-	"github.com/fieldveil/fieldveil/internal/protect"
+	"github.com/benc-data/hedgerow/internal/access"
+	"github.com/benc-data/hedgerow/internal/alert"
+	"github.com/benc-data/hedgerow/internal/audit"
+	"github.com/benc-data/hedgerow/internal/crypto"
+	"github.com/benc-data/hedgerow/internal/mongo"
+	"github.com/benc-data/hedgerow/internal/pg"
+	"github.com/benc-data/hedgerow/internal/policy"
+	"github.com/benc-data/hedgerow/internal/protect"
 )
 
 var (
@@ -50,7 +50,7 @@ var (
 func TestMain(m *testing.M) {
 	ctx := context.Background()
 	var cleanups []func()
-	pgAdminDSN = os.Getenv("FIELDVEIL_TEST_PG_DSN")
+	pgAdminDSN = os.Getenv("HEDGEROW_TEST_PG_DSN")
 	if pgAdminDSN == "" {
 		c, err := tcpostgres.Run(ctx, "postgres:17",
 			tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.WithDatabase("postgres"),
@@ -62,8 +62,8 @@ func TestMain(m *testing.M) {
 		cleanups = append(cleanups, func() { _ = c.Terminate(ctx) })
 		pgAdminDSN, _ = c.ConnectionString(ctx, "sslmode=disable")
 	}
-	mongoURI = os.Getenv("FIELDVEIL_TEST_MONGO_URI")
-	if mongoURI == "" && os.Getenv("FIELDVEIL_TEST_SKIP_MONGO") == "" {
+	mongoURI = os.Getenv("HEDGEROW_TEST_MONGO_URI")
+	if mongoURI == "" && os.Getenv("HEDGEROW_TEST_SKIP_MONGO") == "" {
 		c, err := tcmongo.Run(ctx, "mongo:8", tcmongo.WithUsername("root"), tcmongo.WithPassword("root"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "mongo container:", err)
@@ -200,7 +200,7 @@ callers:
 postgres:
   listen: 127.0.0.1:0
   upstream: {{pg_upstream}}
-  catalog_dsn_env: FIELDVEIL_PG_CATALOG_DSN
+  catalog_dsn_env: HEDGEROW_PG_CATALOG_DSN
   tables:
     public.users:
       primary_key: id

@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"github.com/benc-data/hedgerow/internal/brand"
 	"log/slog"
 	"sort"
 	"strings"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
 // Text-like type OIDs whose binary format is the raw UTF-8 bytes.
@@ -144,13 +145,13 @@ func (c *Catalog) Load(ctx context.Context) error {
 				continue
 			}
 			if enforce && a.typ != oidText {
-				problems = append(problems, fmt.Sprintf("column %s is not type text; run `fieldveil prepare` first", ref.Key()))
+				problems = append(problems, fmt.Sprintf("column %s is not type text; run `%s prepare` first", ref.Key(), brand.CLI))
 			}
 			snap.cols[colKey(a.oid, a.attnum)] = colInfo{ref: ref}
 			if b, ok := cols[name+policy.BidxSuffix]; ok {
 				snap.cols[colKey(b.oid, b.attnum)] = colInfo{ref: ref, bidx: true}
 			} else if f.BlindIndex && enforce {
-				problems = append(problems, fmt.Sprintf("blind-index column %s%s does not exist; run `fieldveil prepare` first", ref.Key(), policy.BidxSuffix))
+				problems = append(problems, fmt.Sprintf("blind-index column %s%s does not exist; run `%s prepare` first", ref.Key(), policy.BidxSuffix, brand.CLI))
 			}
 		}
 	}

@@ -1,4 +1,4 @@
-module github.com/fieldveil/fieldveil
+module github.com/benc-data/hedgerow
 
 go 1.27.5
 

@@ -78,7 +78,7 @@ func newFakeKMS() *fakeKMS {
 }
 
 func (f *fakeKMS) GenerateDataKey(_ context.Context, in *kms.GenerateDataKeyInput, _ ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error) {
-	if *in.KeyId != "alias/fieldveil-root" {
+	if *in.KeyId != "alias/hedgerow-root" {
 		return nil, errors.New("NotFoundException")
 	}
 	pt := make([]byte, 32)
@@ -104,10 +104,10 @@ func (f *fakeKMS) Decrypt(_ context.Context, in *kms.DecryptInput, _ ...func(*km
 func TestKMSGenerateAndUnwrap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "root.key.wrapped")
 	f := newFakeKMS()
-	if err := GenerateKMS(context.Background(), f, "alias/fieldveil-root", path); err != nil {
+	if err := GenerateKMS(context.Background(), f, "alias/hedgerow-root", path); err != nil {
 		t.Fatal(err)
 	}
-	p := &AWSKMS{Client: f, KeyID: "alias/fieldveil-root", WrappedFile: path}
+	p := &AWSKMS{Client: f, KeyID: "alias/hedgerow-root", WrappedFile: path}
 	k1, err := p.RootKey(context.Background())
 	if err != nil || len(k1) != 32 {
 		t.Fatalf("RootKey: %v", err)

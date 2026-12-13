@@ -3,7 +3,7 @@ package pg
 import (
 	"github.com/jackc/pgx/v5/pgproto3"
 
-	"github.com/fieldveil/fieldveil/internal/policy"
+	"github.com/benc-data/hedgerow/internal/policy"
 )
 
 type colPlan struct {

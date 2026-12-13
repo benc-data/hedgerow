@@ -1,4 +1,4 @@
-// node-postgres through the fieldveil proxy. Prints OK on success.
+// node-postgres through the hedgerow proxy. Prints OK on success.
 import pg from "pg";
 
 const tag = Math.random().toString(16).slice(2, 10);
