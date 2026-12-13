@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const sentinel = "LEAKCHECK-7f3a"
@@ -96,4 +98,44 @@ func TestLeakPostgres(t *testing.T) {
 		}
 		checkNoSentinel(t, "table contents", all.String())
 	}
+}
+
+func TestLeakMongo(t *testing.T) {
+	name := newMongoDB(t)
+	p := startProxy(t, nil, proxyOpts{mongoDB: name, limit: 40})
+	ctx := context.Background()
+	coll := p.mongoClient(t, name, "app_rw").Database(name).Collection("customers")
+	fe := p.fieldKeys(t, name+".customers", "email", "lower_trim")
+	canary := sentinel + "-canary@canary.example.org"
+	env, _ := fe.EncryptCanary(canary)
+	_, _ = mongoAdmin(t).Database(name).Collection("customers").InsertOne(ctx, bson.D{{Key: "email", Value: env}})
+	for i := 0; i < 5; i++ {
+		v := fmt.Sprintf("%s-%d", sentinel, i)
+		if _, err := coll.InsertOne(ctx, bson.D{{Key: "email", Value: v + "@example.com"}, {Key: "address", Value: bson.D{{Key: "street", Value: v + " St"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = coll.FindOne(ctx, bson.D{{Key: "email", Value: bson.Regex{Pattern: sentinel}}}).Err()
+	_ = coll.FindOne(ctx, bson.D{{Key: "address.street", Value: sentinel + "-1 St"}}).Err()
+	_, _ = coll.UpdateOne(ctx, bson.D{{Key: "email", Value: sentinel + "-2@example.com"}}, bson.D{{Key: "$push", Value: bson.D{{Key: "email", Value: sentinel}}}})
+	_ = p.mongoClient(t, name, "analytics").Database(name).Collection("customers").FindOne(ctx, bson.D{}).Err()
+	for i := 0; i < 60; i++ { // exhaust the decrypt limit
+		_ = coll.FindOne(ctx, bson.D{{Key: "email", Value: fmt.Sprintf("%s-%d@example.com", sentinel, i%5)}}).Err()
+	}
+	time.Sleep(300 * time.Millisecond)
+	checkNoSentinel(t, "proxy logs", p.logs.String())
+	b, _ := os.ReadFile(p.auditPath)
+	checkNoSentinel(t, "audit log", string(b))
+	checkNoSentinel(t, "alerts", strings.Join(p.alerts.all(), "\n"))
+	if _, err := exec.LookPath("mongodump"); err != nil {
+		t.Skip("mongodump not installed")
+	}
+	out, err := exec.Command("mongodump", "--uri", mongoURI, "--db", name, "--archive").Output()
+	if err != nil {
+		t.Fatalf("mongodump: %v", err)
+	}
+	if !strings.Contains(string(out), "enc:v1:") {
+		t.Fatal("mongodump contains no ciphertext; wrong database?")
+	}
+	checkNoSentinel(t, "mongodump", string(out))
 }

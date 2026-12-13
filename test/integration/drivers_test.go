@@ -65,3 +65,21 @@ SELECT 'O' || 'K' AS result;`
 		}
 	})
 }
+
+func TestMongoDriverMatrix(t *testing.T) {
+	name := newMongoDB(t)
+	p := startProxy(t, nil, proxyOpts{mongoDB: name})
+	env := []string{"MONGO_URL=" + p.mongoURL(name, "app_rw"), "MONGO_DB=" + name}
+	t.Run("pymongo", func(t *testing.T) {
+		if err := exec.Command(python(), "-c", "import pymongo").Run(); err != nil {
+			t.Skip("pymongo not installed (pip install -r demo/requirements.txt)")
+		}
+		runDriver(t, env, python(), filepath.Join("drivers", "python", "mongo_driver.py"))
+	})
+	t.Run("node_mongodb", func(t *testing.T) {
+		if _, err := os.Stat(filepath.Join("drivers", "node", "node_modules", "mongodb")); err != nil {
+			t.Skip("run npm ci in test/integration/drivers/node")
+		}
+		runDriver(t, env, "node", filepath.Join("drivers", "node", "mongo_driver.mjs"))
+	})
+}
