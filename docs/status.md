@@ -18,7 +18,7 @@ Node driver tests), on an Apple M1 running macOS, with Docker provided by Colima
 | # | Milestone | Check | Result | Evidence |
 | --- | --- | --- | --- | --- |
 | 1 | M0 | `make test lint` passes locally | ✅ pass | see the table above |
-| 2 | M0 | `make test lint` passes in CI | ⏳ pending | `.github/workflows/ci.yml` exists, but the repository is not on GitHub yet; to be confirmed after the first push |
+| 2 | M0 | `make test lint` passes in CI | ✅ pass | GitHub Actions run 49196297409 at `1422feb`: test, integration and demo jobs all succeeded. The first run (49195077817) failed only in the demo job: a 128 KB per-argument limit on Linux; fixed in demo.sh |
 | 3 | M0 | `docker compose up` starts both databases | ✅ pass | demo step 1: `postgres` and `mongo` reach `healthy` via `up --wait` |
 | 4 | M1 | Unit tests: round trips, tampering, AAD mismatch, canary detection, blind-index determinism and normalization, every mask | ✅ pass | `internal/crypto`: `TestRoundTrip`, `TestTamperingDetected`, `TestAADMismatch`, `TestCanaryDetection`, `TestBlindIndex`, `TestNormalize`, `TestMasks` |
 | 5 | M1 | Every policy validation error is tested, naming the line and field | ✅ pass (fixed) | `TestValidationErrors` asserts path and line for every `v.fail` site; 7 cases added in Phase 1 (null table/field, empty columns/fields, missing listen/upstream) |
@@ -93,7 +93,6 @@ Fixed earlier, during M6–M8 (before Phase 1):
 
 ## Open items
 
-- **CI on GitHub** (check 2): confirm on the first push.
 - **Colima users** must clone inside their home directory. Docker Desktop shares `/tmp` and
   `/private` and is unaffected. The demo now detects this and says so.
 - The single unexplained `TestMongoMigrationLifecycle` failure (above).
