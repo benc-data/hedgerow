@@ -38,6 +38,13 @@ PROXY_MONGO="mongodb://%s:%s@proxy:27018/app?authSource=app&directConnection=tru
 step "0. Build images and reset the stack"
 dc --profile proxy --profile tools down -v --remove-orphans >/dev/null 2>&1 || true
 dc build -q
+# The stack bind-mounts deploy/ files. Some Docker setups (Colima, remote hosts)
+# only share part of the file system, which leaves the mounts empty.
+if ! dc run --rm -T --entrypoint cat cli /etc/hedgerow/policy.yaml 2>/dev/null | grep -q '^version:'; then
+  echo "Docker cannot see $(pwd)/deploy: bind mounts come up empty." >&2
+  echo "Clone the repository somewhere your Docker VM shares (Colima shares only your home directory by default)." >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------
 step "1. Start PostgreSQL, MongoDB, the alert sink and the app (direct); seed 1,000 users"
