@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block body %}
+<h2>Recently seen</h2>
+<table><tr><th>Name</th><th>Born</th><th>City</th><th>Last visit</th></tr>
+{% for r in recent %}<tr><td><a href="/patients/{{ r.id }}">{{ r.first }} {{ r.last }}</a></td><td>{{ r.birthdate }}</td>
+<td>{{ r.city }}</td><td>{{ r.last_visit.strftime('%Y-%m-%d') }}</td></tr>{% endfor %}</table>
+{% endblock %}

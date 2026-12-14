@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h2>Register patient</h2>
+{% if error %}<p class="err">Could not register: {{ error }}</p>{% endif %}
+<form method="post" action="/register" class="grid">
+{% for f, label in [('first','First name'),('last','Last name'),('ssn','SSN'),('birthdate','Date of birth'),('drivers',"Driver's licence"),('address','Street address'),('city','City'),('zip','ZIP')] %}
+<label><b>{{ label }}</b><input name="{{ f }}" {% if f == 'birthdate' %}type="date"{% endif %} value="{{ form.get(f, '') }}" {% if f != 'drivers' %}required{% endif %}></label>
+{% endfor %}
+<label><b>Gender</b><select name="gender"><option>F</option><option>M</option></select></label>
+<div><button>Register</button></div></form>
+{% endblock %}

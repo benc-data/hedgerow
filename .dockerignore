@@ -16,3 +16,5 @@ deploy/.demo
 .env.*
 /hedgerow.yaml
 /hedgerow.draft.yaml
+examples/synthea/.data
+examples/synthea/results

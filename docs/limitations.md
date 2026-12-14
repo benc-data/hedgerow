@@ -16,6 +16,9 @@ forwarding a protected value unprotected.
 - **Blind indexes reveal equality.** Rows with the same normalized value share a blind index,
   so anyone who can read the database can see which rows are equal and how often each
   value occurs. See [threat-model.md](threat-model.md).
+- **Normalized lookups change query semantics.** With `normalize: lower_trim`,
+  `WHERE last = '  SMITH '` matches `Smith` through the proxy, but not on the database
+  directly; `digits_only` makes `123456789` match `123-45-6789`.
 - **Lookups miss rows that are still waiting for backfill.** Between `prepare` and the end of
   `backfill`, a row written directly to the database (not through the proxy) has no blind
   index yet, so an equality lookup through the proxy will not find it. Repoint writers at
@@ -61,7 +64,10 @@ forwarding a protected value unprotected.
 - **Not supported on protected tables:** `COPY`, `MERGE`, `CREATE TABLE AS`, views and
   rules over protected tables, `PREPARE`/`EXECUTE` SQL commands (protocol-level prepared
   statements are fine), `INSERT ... SELECT`, SQLAlchemy's `insertmanyvalues` sentinel form,
-  and `= ANY($1)` with an array parameter.
+  and `= ANY($1)` with an array parameter. `COPY` is refused even when it reads only
+  unprotected columns, so tools that scan tables with `COPY ... (FORMAT binary)`, such as
+  DuckDB's `postgres` extension, cannot read protected tables at all (they can still read
+  unprotected tables and use pass-through queries).
 - **Functions and DO blocks.** A `DO` block or function body that names a protected table, or
   that runs dynamic SQL (`EXECUTE`, `dblink`, `query_to_xml`), is rejected. Create such code
   directly on the database. A function created directly on the server (not through the proxy) that reads a
@@ -102,4 +108,8 @@ forwarding a protected value unprotected.
 - The demo uses passwords equal to user names and a local key file. Use your own
   credentials and, for anything beyond a trial, the AWS KMS key provider.
 - `scan` samples values and can miss personal data that is rare or oddly formatted; review
-  the draft policy by hand.
+  the draft policy by hand. Values without a pattern (names, addresses, licence numbers)
+  are found only by column name, so a column called `notes` or `col7` holding names is
+  missed. An undashed 9-digit number counts as an SSN only in an SSN-named column, since
+  medical codes and ZIP+4 codes look the same. Dates of birth and other non-text columns
+  are not scanned (only strings can be protected).

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clinic front desk</title>
+<style>
+ body{font:15px/1.45 system-ui,sans-serif;margin:0;color:#1d2a24;background:#f6f8f5}
+ header{background:#2f5d46;color:#fff;padding:.7rem 1.5rem;display:flex;gap:1.5rem;align-items:center}
+ header a{color:#fff;text-decoration:none} header .tag{margin-left:auto;font-size:.8rem;opacity:.85}
+ main{max-width:1000px;margin:1.5rem auto;padding:0 1.5rem}
+ table{border-collapse:collapse;width:100%;background:#fff;margin:.5rem 0 1.5rem}
+ th,td{text-align:left;padding:.35rem .6rem;border-bottom:1px solid #e3e8e1;vertical-align:top}
+ th{font-size:.8rem;text-transform:uppercase;color:#5b6b62}
+ .err{background:#fbe9e7;border:1px solid #e0a49b;padding:.6rem .8rem;border-radius:4px}
+ .ok{background:#e8f3ea;border:1px solid #a7cfb0;padding:.6rem .8rem;border-radius:4px}
+ .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem 1.5rem;background:#fff;padding:1rem;border-radius:4px}
+ .grid b{display:block;font-size:.75rem;color:#5b6b62;font-weight:600;text-transform:uppercase}
+ input,select{font:inherit;padding:.3rem .4rem} form.row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+ button{font:inherit;padding:.35rem .9rem;background:#2f5d46;color:#fff;border:0;border-radius:4px;cursor:pointer}
+</style></head><body>
+<header><a href="/"><strong>Clinic front desk</strong></a><a href="/register">Register patient</a>
+<span class="tag">database: {{ backend }}</span></header>
+<main>
+<form class="row" action="/search"><input name="q" size="32" placeholder="SSN, driver's licence or last name" value="{{ term|default('') }}">
+<label><input type="checkbox" name="prefix" value="true" {% if prefix %}checked{% endif %}> name starts with</label>
+<button>Find patient</button></form>
+{% block body %}{% endblock %}
+</main></body></html>

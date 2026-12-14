@@ -327,6 +327,10 @@ func scanCmd(g *globals) *cobra.Command {
 				}
 			}
 			for _, f := range append(append([]migrate.Finding{}, in.PGFindings...), in.MongoFindings...) {
+				if f.ByName {
+					fmt.Printf("scan: %s.%s: column name suggests %s\n", f.Namespace, f.Field, f.Kind)
+					continue
+				}
 				fmt.Printf("scan: %s.%s looks like %s (%d/%d sampled values)\n", f.Namespace, f.Field, f.Kind, f.Matched, f.Sampled)
 			}
 			flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL

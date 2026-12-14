@@ -91,8 +91,9 @@ export HEDGEROW_MONGO_URI='mongodb://admin:...@mongo:27017/?authSource=admin'
 hedgerow scan --sample 1000 --out hedgerow.yaml
 ```
 
-Review `hedgerow.yaml`. `scan` flags likely emails, SSNs, phone numbers, card numbers and
-names from samples. Add `callers` rules for each database user. See
+Review `hedgerow.yaml`. `scan` flags emails, dashed SSNs, phone numbers and card numbers
+from sampled values, and names, street addresses, SSNs, driver's licence and passport
+numbers from column names (`first`, `last_name`, `address`, `ssn`, `passport`, ...). Add `callers` rules for each database user. See
 [docs/policy-reference.md](docs/policy-reference.md).
 
 ### 3. Prepare the schema
@@ -167,6 +168,8 @@ The full list is in [docs/limitations.md](docs/limitations.md).
 - [Security review](docs/security-review.md)
 - [Limitations](docs/limitations.md)
 - [Benchmarks](docs/benchmarks.md)
+- [Real-world test](docs/realworld-test.md): Synthea patient records with a web app, pgweb
+  and warehouse queries ([run it yourself](examples/synthea/))
 - [SPEC.md](SPEC.md): the build plan
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md)
 

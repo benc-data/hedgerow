@@ -72,17 +72,25 @@ func (p *progress) finish() {
 
 var (
 	reEmail = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$`)
-	reSSN   = regexp.MustCompile(`^\d{3}-?\d{2}-?\d{4}$`)
+	reSSN   = regexp.MustCompile(`^\d{3}-\d{2}-\d{4}$`)
+	reNine  = regexp.MustCompile(`^\d{9}$`)
 	rePhone = regexp.MustCompile(`^\+?[\d\s().-]{7,20}$`)
 )
 
 // Detector kinds.
 const (
-	KindEmail = "email"
-	KindSSN   = "ssn"
-	KindPhone = "phone"
-	KindCard  = "card"
-	KindName  = "name"
+	KindEmail   = "email"
+	KindSSN     = "ssn"
+	KindPhone   = "phone"
+	KindCard    = "card"
+	KindName    = "name"
+	KindAddress = "address"
+	KindGovID   = "government id"
+
+	// kindNineDigits is an undashed 9-digit number. Medical codes, ZIP+4 and
+	// account numbers look the same, so it counts as an SSN only in a column
+	// whose name says so.
+	kindNineDigits = "nine digits"
 )
 
 func digits(s string) string { return crypto.Normalize(policy.NormalizeDigitsOnly, s) }
@@ -118,6 +126,8 @@ func classify(v string) string {
 		return KindEmail
 	case reSSN.MatchString(v):
 		return KindSSN
+	case reNine.MatchString(v):
+		return kindNineDigits
 	}
 	d := digits(v)
 	if luhn(d) && len(d) >= 13 && strings.Trim(v, "0123456789 -") == "" {
@@ -129,19 +139,48 @@ func classify(v string) string {
 	return ""
 }
 
-var nameColumns = []string{"name", "full_name", "fullname", "first_name", "firstname", "last_name", "lastname", "surname", "given_name", "family_name", "display_name"}
+// Column-name hints, for personal data whose values have no recognisable
+// pattern (names, street addresses, licence and passport numbers).
+var columnHints = map[string]string{
+	"name": KindName, "full_name": KindName, "fullname": KindName, "display_name": KindName,
+	"first": KindName, "first_name": KindName, "firstname": KindName, "fname": KindName, "given_name": KindName,
+	"middle": KindName, "middle_name": KindName,
+	"last": KindName, "last_name": KindName, "lastname": KindName, "lname": KindName, "surname": KindName,
+	"family_name": KindName, "maiden": KindName, "maiden_name": KindName,
+	"address": KindAddress, "address1": KindAddress, "address2": KindAddress, "address_line1": KindAddress,
+	"address_line2": KindAddress, "street": KindAddress, "street_address": KindAddress, "addr": KindAddress,
+	"ssn": KindSSN, "social_security_number": KindSSN, "tax_id": KindSSN, "tin": KindSSN, "national_id": KindSSN,
+	"drivers": KindGovID, "drivers_license": KindGovID, "driver_license": KindGovID, "drivers_licence": KindGovID,
+	"license_number": KindGovID, "licence_number": KindGovID, "passport": KindGovID, "passport_number": KindGovID,
+}
 
-func nameLike(col string) bool {
+// Suffixes that carry the same meaning: home_address, patient_ssn.
+var hintSuffixes = map[string]string{"_address": KindAddress, "_street": KindAddress, "_ssn": KindSSN,
+	"_passport": KindGovID, "_passport_number": KindGovID, "_license_number": KindGovID}
+
+// Not personal data despite the suffix.
+var hintExceptions = map[string]bool{"ip_address": true, "mac_address": true, "email_address": true,
+	"wallet_address": true, "contract_address": true}
+
+// columnHint returns the kind of personal data a column or field name
+// suggests, or "". Only the last path element of a MongoDB path counts.
+func columnHint(col string) string {
 	c := strings.ToLower(col)
 	if i := strings.LastIndexByte(c, '.'); i >= 0 {
 		c = c[i+1:]
 	}
-	for _, n := range nameColumns {
-		if c == n {
-			return true
+	if k, ok := columnHints[c]; ok {
+		return k
+	}
+	if hintExceptions[c] {
+		return ""
+	}
+	for suf, k := range hintSuffixes {
+		if strings.HasSuffix(c, suf) {
+			return k
 		}
 	}
-	return false
+	return ""
 }
 
 // Finding is one flagged column or path. It holds rates, never values.
@@ -151,6 +190,8 @@ type Finding struct {
 	Kind      string
 	Sampled   int
 	Matched   int
+	// ByName is true when only the column name, not the values, flagged it.
+	ByName bool
 }
 
 // Rate returns the share of sampled values that matched.
@@ -178,19 +219,29 @@ func (t *tally) add(v string) {
 }
 
 // finding returns the best detector if at least half the values match, or
-// a name finding for name-like columns.
+// the column-name hint if there is one.
 func (t *tally) finding(ns, field string) (Finding, bool) {
+	hint := columnHint(field)
 	best, bestN := "", 0
 	for k, n := range t.counts {
-		if n > bestN {
+		if k == kindNineDigits {
+			continue
+		}
+		if k == KindSSN && hint == KindSSN {
+			n += t.counts[kindNineDigits]
+		}
+		if n > bestN || (n == bestN && k < best) {
 			best, bestN = k, n
 		}
+	}
+	if hint == KindSSN && bestN == 0 {
+		best, bestN = KindSSN, t.counts[kindNineDigits]
 	}
 	if t.sampled > 0 && bestN*2 >= t.sampled {
 		return Finding{Namespace: ns, Field: field, Kind: best, Sampled: t.sampled, Matched: bestN}, true
 	}
-	if nameLike(field) {
-		return Finding{Namespace: ns, Field: field, Kind: KindName, Sampled: t.sampled, Matched: t.sampled}, true
+	if hint != "" {
+		return Finding{Namespace: ns, Field: field, Kind: hint, Sampled: t.sampled, Matched: t.sampled, ByName: true}, true
 	}
 	return Finding{}, false
 }
@@ -208,6 +259,8 @@ func fieldOptions(kind string) string {
 		return "{ encrypt: true, mask: last4 }"
 	case KindName:
 		return "{ encrypt: true, mask: initials }"
+	case KindGovID:
+		return "{ encrypt: true, blind_index: true, normalize: lower_trim, mask: last4 }"
 	}
 	return "{ encrypt: true, mask: redact }"
 }

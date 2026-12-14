@@ -459,3 +459,42 @@ func TestAnalyzeDynamicSQL(t *testing.T) {
 		t.Error("hasWord")
 	}
 }
+
+// TestCountParams: the highest $n, ignoring $n inside strings, comments and
+// dollar quotes.
+func TestCountParams(t *testing.T) {
+	cases := map[string]int{
+		"SELECT 1":                                 0,
+		"SELECT * FROM t LIMIT $1 OFFSET $2":       2,
+		"SELECT $3, $1":                            3,
+		"SELECT '$9' || $1 -- $8\n":                1,
+		"SELECT $$ $7 $$, $2":                      2,
+		"SELECT * FROM t WHERE a = $1 AND b = $12": 12,
+		"not sql at all $4":                        4, // the scanner is lexical
+	}
+	for sql, want := range cases {
+		if got := countParams(sql); got != want {
+			t.Errorf("countParams(%q) = %d, want %d", sql, got, want)
+		}
+	}
+}
+
+// TestAnalyzeRejectUndeclaredParams: lib/pq declares no parameter types in
+// Parse. A refused statement must still report the client's parameter count,
+// so the client gets the refusal rather than a driver-side count mismatch.
+func TestAnalyzeRejectUndeclaredParams(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	for sql, want := range map[string]int{
+		"SELECT id FROM users ORDER BY email LIMIT $1 OFFSET $2": 2,
+		"SELECT id FROM users WHERE email LIKE $1":               1,
+		"SELECT id FROM users WHERE email = $1 AND (":            1, // unparsable
+	} {
+		an := a.Analyze(sql, 0)
+		if an.Reject == "" {
+			t.Fatalf("%s: expected rejection", sql)
+		}
+		if an.ClientParams != want {
+			t.Errorf("%s: client params = %d, want %d", sql, an.ClientParams, want)
+		}
+	}
+}

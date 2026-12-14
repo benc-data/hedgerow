@@ -45,3 +45,6 @@ testdata/fuzz/*/cache
 .DS_Store
 *.swp
 *~
+
+# Real-world test data (downloaded by examples/synthea/run.sh)
+/examples/synthea/.data/

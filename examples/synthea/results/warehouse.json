@@ -1,0 +1,258 @@
+[
+ {
+  "name": "demographics",
+  "expect": "same",
+  "ok": true,
+  "note": "17 rows identical",
+  "direct_ms": 0.9380900000337533,
+  "proxy_ms": 1.1184650000473084
+ },
+ {
+  "name": "age_bands",
+  "expect": "same",
+  "ok": true,
+  "note": "22 rows identical",
+  "direct_ms": 1.0342790000095192,
+  "proxy_ms": 1.3265540000020337
+ },
+ {
+  "name": "top_conditions",
+  "expect": "same",
+  "ok": true,
+  "note": "15 rows identical",
+  "direct_ms": 7.076082000025963,
+  "proxy_ms": 7.228699999984656
+ },
+ {
+  "name": "encounters_by_class_year",
+  "expect": "same",
+  "ok": true,
+  "note": "66 rows identical",
+  "direct_ms": 11.690224000005855,
+  "proxy_ms": 12.073603999965599
+ },
+ {
+  "name": "monthly_cost_windows",
+  "expect": "same",
+  "ok": true,
+  "note": "28 rows identical",
+  "direct_ms": 6.554671000003509,
+  "proxy_ms": 6.2084240000217505
+ },
+ {
+  "name": "readmissions_30d",
+  "expect": "same",
+  "ok": true,
+  "note": "1 rows identical",
+  "direct_ms": 5.616646000021319,
+  "proxy_ms": 6.153432999951747
+ },
+ {
+  "name": "diabetes_hba1c_bands",
+  "expect": "same",
+  "ok": true,
+  "note": "2 rows identical",
+  "direct_ms": 16.282015999991017,
+  "proxy_ms": 17.038978000016414
+ },
+ {
+  "name": "med_spend_by_payer",
+  "expect": "same",
+  "ok": true,
+  "note": "10 rows identical",
+  "direct_ms": 10.451946999978645,
+  "proxy_ms": 11.04549799998722
+ },
+ {
+  "name": "provider_utilization",
+  "expect": "same",
+  "ok": true,
+  "note": "15 rows identical",
+  "direct_ms": 36.2408639999785,
+  "proxy_ms": 37.52579000001788
+ },
+ {
+  "name": "county_chronic_rates",
+  "expect": "same",
+  "ok": true,
+  "note": "14 rows identical",
+  "direct_ms": 6.614516000013282,
+  "proxy_ms": 6.811434999974608
+ },
+ {
+  "name": "bmi_percentiles",
+  "expect": "same",
+  "ok": true,
+  "note": "1 rows identical",
+  "direct_ms": 21.432278000020233,
+  "proxy_ms": 24.021437999977024
+ },
+ {
+  "name": "top_cost_patients",
+  "expect": "same",
+  "ok": true,
+  "note": "20 rows identical",
+  "direct_ms": 13.56552400000055,
+  "proxy_ms": 15.501413999970737
+ },
+ {
+  "name": "temp_mart_unprotected",
+  "expect": "same",
+  "ok": true,
+  "note": "108 rows identical",
+  "direct_ms": 37.84914599998501,
+  "proxy_ms": 35.38931899998943
+ },
+ {
+  "name": "diabetic_cohort_list",
+  "expect": "masked",
+  "ok": true,
+  "note": "339 rows; protected columns masked/ciphertext",
+  "direct_ms": 6.203405000007933,
+  "proxy_ms": 7.06517700001541
+ },
+ {
+  "name": "select_star_sample",
+  "expect": "masked",
+  "ok": true,
+  "note": "50 rows; protected columns masked/ciphertext",
+  "direct_ms": 1.1271230000033938,
+  "proxy_ms": 1.566926999998941
+ },
+ {
+  "name": "lookup_by_ssn_literal",
+  "expect": "masked",
+  "ok": true,
+  "note": "1 rows; protected columns masked/ciphertext",
+  "direct_ms": 0.6610199999954602,
+  "proxy_ms": 0.7185740000181795
+ },
+ {
+  "name": "lookup_by_ssn_param",
+  "expect": "masked",
+  "ok": true,
+  "note": "1 rows; protected columns masked/ciphertext",
+  "direct_ms": 0.7358700000281715,
+  "proxy_ms": 0.7439969999722962
+ },
+ {
+  "name": "lookup_by_last_name_any_case",
+  "expect": "masked",
+  "ok": true,
+  "note": "6 rows; protected columns masked/ciphertext",
+  "direct_ms": 0.7609170000364429,
+  "proxy_ms": 0.8369749999701526
+ },
+ {
+  "name": "ssn_in_list",
+  "expect": "masked",
+  "ok": true,
+  "note": "2 rows; protected columns masked/ciphertext",
+  "direct_ms": 0.7715030000099432,
+  "proxy_ms": 0.7857980000380849
+ },
+ {
+  "name": "count_distinct_last",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in a function argument",
+  "direct_ms": 1.277404999996179,
+  "proxy_ms": null
+ },
+ {
+  "name": "group_by_family_name",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in GROUP BY",
+  "direct_ms": 0.9232859999883658,
+  "proxy_ms": null
+ },
+ {
+  "name": "order_by_name",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in ORDER BY",
+  "direct_ms": 0.8604810000178986,
+  "proxy_ms": null
+ },
+ {
+  "name": "last_name_prefix",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: LIKE is not supported on protected column public.patients.last",
+  "direct_ms": 0.5305329999600872,
+  "proxy_ms": null
+ },
+ {
+  "name": "lower_last",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in a function argument",
+  "direct_ms": 0.7460389999778272,
+  "proxy_ms": null
+ },
+ {
+  "name": "ssn_area_number",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: protected column public.patients.ssn cannot be used in a function argument",
+  "direct_ms": 0.6944030000113344,
+  "proxy_ms": null
+ },
+ {
+  "name": "self_join_on_last",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in a join condition",
+  "direct_ms": 1.2694459999806895,
+  "proxy_ms": null
+ },
+ {
+  "name": "ctas_protected_mart",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: CREATE TABLE AS is not supported on protected table public.patients",
+  "direct_ms": 2.0309039999801826,
+  "proxy_ms": null
+ },
+ {
+  "name": "copy_out",
+  "expect": "refused",
+  "ok": true,
+  "note": "refused (0A000): hedgerow: COPY is not supported on protected table public.patients",
+  "direct_ms": 1.5958089999799085,
+  "proxy_ms": null
+ },
+ {
+  "name": "duckdb: encounters by class (unprotected table)",
+  "expect": "observe",
+  "ok": true,
+  "note": "identical to direct",
+  "direct_ms": 37.49058800002558,
+  "proxy_ms": 30.773154000030445
+ },
+ {
+  "name": "duckdb: patients by gender (protected table, plain column)",
+  "expect": "observe",
+  "ok": true,
+  "note": "proxy: Failed to prepare COPY: ERROR:  hedgerow: COPY is not supported on protected table public.patients",
+  "direct_ms": 1.8216799999777322,
+  "proxy_ms": null
+ },
+ {
+  "name": "duckdb: patient names (protected columns)",
+  "expect": "observe",
+  "ok": true,
+  "note": "proxy: Failed to prepare COPY: ERROR:  hedgerow: COPY is not supported on protected table public.patients",
+  "direct_ms": 1.8707319999862193,
+  "proxy_ms": null
+ },
+ {
+  "name": "duckdb: postgres_query pass-through",
+  "expect": "observe",
+  "ok": true,
+  "note": "identical to direct",
+  "direct_ms": 7.4698029999922255,
+  "proxy_ms": 7.796081000037702
+ }
+]

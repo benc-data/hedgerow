@@ -73,8 +73,8 @@ callers:
 }
 
 func rateComment(f Finding) string {
-	if f.Kind == KindName && f.Matched == f.Sampled {
-		return "name-like column name"
+	if f.ByName {
+		return "column name suggests " + f.Kind
 	}
 	return fmt.Sprintf("%s: %d/%d sampled values matched (%.1f%%)", f.Kind, f.Matched, f.Sampled, 100*f.Rate())
 }

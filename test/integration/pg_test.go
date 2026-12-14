@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -432,5 +433,64 @@ func TestPGOtherDatabaseRefused(t *testing.T) {
 	_, err := pgx.Connect(context.Background(), p.pgDSN(other, "app_rw", "app_rw"))
 	if sqlstate(err) != "3D000" || !strings.Contains(err.Error(), "serves database "+db.name) {
 		t.Fatalf("expected refusal, got %v", err)
+	}
+}
+
+// TestPGUndeclaredParamTypes: lib/pq (used by pgweb and many Go tools)
+// declares no parameter types in Parse and learns the count from the
+// server's ParameterDescription. Found in the Synthea real-world test, where
+// pgweb got "got 2 parameters but the statement requires 0".
+func TestPGUndeclaredParamTypes(t *testing.T) {
+	db := newPGDB(t, usersDDL)
+	p := startProxy(t, db, proxyOpts{})
+	ctx := context.Background()
+	c := connect(t, p.pgDSN(db, "app_rw", "app_rw"), pgx.QueryExecModeCacheStatement)
+	pc := c.PgConn()
+
+	for i, tc := range []struct {
+		sql  string
+		want int
+	}{
+		{"SELECT note FROM orders WHERE id = $1 AND note <> $2", 2},             // unprotected
+		{"SELECT relname FROM pg_class WHERE relname = $1 AND relkind = $2", 2}, // catalog, as pgweb does
+		{"SELECT id FROM users WHERE id = $1 LIMIT $2", 2},                      // protected table, no rewrite
+		{"SELECT id, email FROM users WHERE email = $1", 1},                     // blind-index rewrite
+		{"INSERT INTO users (email, ssn, full_name) VALUES ($1, $2, $3)", 3},    // encrypting rewrite
+		{"SELECT id FROM users ORDER BY email LIMIT $1", 1},                     // refused
+	} {
+		sd, err := pc.Prepare(ctx, "s"+strconv.Itoa(i), tc.sql, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.sql, err)
+		}
+		if len(sd.ParamOIDs) != tc.want {
+			t.Errorf("%s: ParameterDescription has %d parameters, want %d", tc.sql, len(sd.ParamOIDs), tc.want)
+		}
+	}
+
+	exec := func(name string, args ...string) *pgconn.ResultReader {
+		vals := make([][]byte, len(args))
+		for i, a := range args {
+			vals[i] = []byte(a)
+		}
+		return pc.ExecPrepared(ctx, name, vals, nil, nil)
+	}
+	if _, err := exec("s4", "Ada@Example.com", "123-45-6789", "Ada Lovelace").Close(); err != nil {
+		t.Fatalf("insert with undeclared types: %v", err)
+	}
+	res := exec("s3", "ada@example.com").Read()
+	if res.Err != nil || len(res.Rows) != 1 || string(res.Rows[0][1]) != "Ada@Example.com" {
+		t.Fatalf("lookup with undeclared types: err=%v rows=%d", res.Err, len(res.Rows))
+	}
+	_, err := exec("s5", "10").Close()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "0A000" {
+		t.Fatalf("refused statement: got %v, want SQLSTATE 0A000", err)
+	}
+	// Stored encrypted.
+	admin := db.admin(t)
+	defer admin.Close(ctx)
+	var stored string
+	if err := admin.QueryRow(ctx, "SELECT email FROM users").Scan(&stored); err != nil || !strings.HasPrefix(stored, "enc:v1:") {
+		t.Fatalf("stored email = %q, %v", stored, err)
 	}
 }

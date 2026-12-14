@@ -1,0 +1,90 @@
+-- Synthea (synthetic patient records, Apache-2.0) as a clinic would store it.
+-- Applied to two databases: `clinic` (protected by Hedgerow) and `ref` (a
+-- plaintext copy, used only as the baseline for comparing results and timings).
+
+CREATE TABLE organizations (
+  id uuid PRIMARY KEY, name text, address text, city text, state text, zip text,
+  lat float8, lon float8, phone text, revenue numeric, utilization int);
+
+CREATE TABLE providers (
+  id uuid PRIMARY KEY, organization uuid REFERENCES organizations, name text, gender text,
+  speciality text, address text, city text, state text, zip text, lat float8, lon float8,
+  utilization int);
+
+CREATE TABLE payers (
+  id uuid PRIMARY KEY, name text, address text, city text, state_headquartered text, zip text,
+  phone text, amount_covered numeric, amount_uncovered numeric, revenue numeric,
+  covered_encounters int, uncovered_encounters int, covered_medications int,
+  uncovered_medications int, covered_procedures int, uncovered_procedures int,
+  covered_immunizations int, uncovered_immunizations int, unique_customers int,
+  qols_avg float8, member_months int);
+
+CREATE TABLE patients (
+  id uuid PRIMARY KEY,
+  birthdate date NOT NULL,
+  deathdate date,
+  ssn varchar(11) CONSTRAINT patients_ssn_key UNIQUE,
+  drivers text,
+  passport text,
+  prefix text,
+  first text,
+  last text,
+  suffix text,
+  maiden text,
+  marital text,
+  race text,
+  ethnicity text,
+  gender text,
+  birthplace text,
+  address text,
+  city text,
+  state text,
+  county text,
+  zip text,
+  lat float8,
+  lon float8,
+  healthcare_expenses numeric,
+  healthcare_coverage numeric);
+
+CREATE TABLE encounters (
+  id uuid PRIMARY KEY, start timestamptz, stop timestamptz, patient uuid REFERENCES patients,
+  organization uuid REFERENCES organizations, provider uuid REFERENCES providers,
+  payer uuid REFERENCES payers, encounterclass text, code text, description text,
+  base_encounter_cost numeric, total_claim_cost numeric, payer_coverage numeric,
+  reasoncode text, reasondescription text);
+CREATE INDEX ON encounters (patient);
+
+CREATE TABLE conditions (
+  id bigserial PRIMARY KEY, start date, stop date, patient uuid REFERENCES patients,
+  encounter uuid, code text, description text);
+CREATE INDEX ON conditions (patient);
+
+CREATE TABLE medications (
+  id bigserial PRIMARY KEY, start timestamptz, stop timestamptz, patient uuid REFERENCES patients,
+  payer uuid, encounter uuid, code text, description text, base_cost numeric,
+  payer_coverage numeric, dispenses int, totalcost numeric, reasoncode text,
+  reasondescription text);
+CREATE INDEX ON medications (patient);
+
+CREATE TABLE observations (
+  id bigserial PRIMARY KEY, date timestamptz, patient uuid REFERENCES patients, encounter uuid,
+  code text, description text, value text, units text, type text);
+CREATE INDEX ON observations (patient);
+
+CREATE TABLE procedures (
+  id bigserial PRIMARY KEY, date timestamptz, patient uuid REFERENCES patients, encounter uuid,
+  code text, description text, base_cost numeric, reasoncode text, reasondescription text);
+
+CREATE TABLE allergies (
+  id bigserial PRIMARY KEY, start date, stop date, patient uuid REFERENCES patients,
+  encounter uuid, code text, description text);
+
+CREATE TABLE immunizations (
+  id bigserial PRIMARY KEY, date timestamptz, patient uuid REFERENCES patients, encounter uuid,
+  code text, description text, base_cost numeric);
+
+-- clinic_app: the front-desk web app. analyst: warehouse queries and BI tools.
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO clinic_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO clinic_app;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO analyst;
+GRANT CREATE ON SCHEMA public TO analyst;   -- analysts build marts (CREATE TABLE AS)

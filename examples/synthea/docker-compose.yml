@@ -1,0 +1,74 @@
+# Real-world test: Synthea patient records behind Hedgerow. Driven by run.sh.
+name: hedgerow-synthea
+
+x-hedgerow: &hedgerow
+  image: hedgerow:dev
+  pull_policy: never
+  volumes:
+    - ./hedgerow.yaml:/etc/hedgerow/hedgerow.yaml:ro
+    - secrets:/secrets
+    - state:/var/lib/hedgerow
+  environment:
+    HEDGEROW_POLICY: /etc/hedgerow/hedgerow.yaml
+    HEDGEROW_PG_DSN: postgres://postgres:postgres@postgres:5432/clinic?sslmode=disable
+    HEDGEROW_PG_CATALOG_DSN: postgres://fv_catalog:fv_catalog@postgres:5432/clinic?sslmode=disable
+
+services:
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: postgres }
+    volumes: [ ./initdb:/docker-entrypoint-initdb.d:ro ]
+    ports: [ "127.0.0.1:${SYNTHEA_PG_PORT:-25432}:5432" ]
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-U", "postgres", "-d", "ref" ]
+      interval: 2s
+      retries: 60
+
+  proxy:
+    <<: *hedgerow
+    build: { context: ../.., dockerfile: Dockerfile }
+    ports: [ "127.0.0.1:${SYNTHEA_PROXY_PORT:-26432}:6432" ]
+    depends_on: { postgres: { condition: service_healthy } }
+    profiles: [ proxy ]
+
+  cli:
+    <<: *hedgerow
+    profiles: [ tools ]
+    entrypoint: [ "hedgerow" ]
+    command: [ "--help" ]
+
+  # The front-desk UI through Hedgerow (clinic) and directly on the plaintext copy (ref).
+  ui:
+    build: ./app
+    image: hedgerow-synthea-app:dev
+    profiles: [ proxy ]
+    environment: { DATABASE_URL: "postgresql://clinic_app:clinic_app@proxy:6432/clinic" }
+    ports: [ "127.0.0.1:${SYNTHEA_UI_PORT:-8100}:8000" ]
+    depends_on: [ proxy ]
+
+  ui-direct:
+    image: hedgerow-synthea-app:dev
+    pull_policy: never
+    environment: { DATABASE_URL: "postgresql://clinic_app:clinic_app@postgres:5432/ref" }
+    ports: [ "127.0.0.1:${SYNTHEA_UI_DIRECT_PORT:-8101}:8000" ]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # Runs the loader, the warehouse queries and the UI tests.
+  tools:
+    image: hedgerow-synthea-app:dev
+    pull_policy: never
+    profiles: [ tools ]
+    volumes: [ "${SYNTHEA_DATA:-./.data}:/data:ro", "./results:/results" ]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # An off-the-shelf database UI, pointed at the proxy as the analyst.
+  pgweb:
+    image: sosedoff/pgweb:0.16.2
+    profiles: [ proxy ]
+    command: [ "pgweb", "--bind=0.0.0.0", "--listen=8081", "--url=postgres://analyst:analyst@proxy:6432/clinic?sslmode=disable" ]
+    ports: [ "127.0.0.1:${SYNTHEA_PGWEB_PORT:-8081}:8081" ]
+    depends_on: [ proxy ]
+
+volumes:
+  secrets:
+  state:

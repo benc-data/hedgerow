@@ -194,7 +194,8 @@ func (a *Analyzer) analyze(sql string, declared int) *Analysis {
 	tree, err := pg_query.Parse(sql)
 	if err != nil {
 		return &Analysis{SQL: RejectSQL("0A000", "statement mentions a protected table but could not be parsed"),
-			Reject: "statement mentions a protected table but could not be parsed", Touches: true, ClientParams: declared, Cacheable: true}
+			Reject: "statement mentions a protected table but could not be parsed", Touches: true,
+			ClientParams: maxInt(declared, countParams(sql)), Cacheable: true}
 	}
 	fp, _ := pg_query.Fingerprint(sql)
 
@@ -215,7 +216,7 @@ func (a *Analyzer) analyze(sql string, declared int) *Analysis {
 			reasons = append(reasons, w.reject)
 			doTree, perr := pg_query.Parse(RejectSQL("0A000", w.reject))
 			if perr != nil || len(doTree.Stmts) != 1 {
-				return a.rejectAll(w.reject, declared, fp)
+				return a.rejectAll(sql, w.reject, declared, fp)
 			}
 			raw.Stmt = doTree.Stmts[0].Stmt
 		}
@@ -224,6 +225,9 @@ func (a *Analyzer) analyze(sql string, declared int) *Analysis {
 	if rejected {
 		out.Reject = strings.Join(reasons, "; ")
 		out.Cacheable = true
+		// The client binds its own parameters to whatever it sent, so report
+		// that count even though the statement it gets is a refusal.
+		out.ClientParams = maxInt(declared, countParams(sql))
 		if len(tree.Stmts) == 1 {
 			out.SQL = RejectSQL("0A000", reasons[0])
 			out.Rewritten = true
@@ -239,15 +243,36 @@ func (a *Analyzer) analyze(sql string, declared int) *Analysis {
 	}
 	deparsed, err := pg_query.Deparse(tree)
 	if err != nil {
-		return a.rejectAll("statement on a protected table could not be rewritten", declared, fp)
+		return a.rejectAll(sql, "statement on a protected table could not be rewritten", declared, fp)
 	}
 	out.SQL = deparsed
 	out.Rewritten = true
 	return out
 }
 
-func (a *Analyzer) rejectAll(reason string, declared int, fp string) *Analysis {
-	return &Analysis{SQL: RejectSQL("0A000", reason), Reject: reason, Touches: true, Fingerprint: fp, ClientParams: declared, Rewritten: true, Cacheable: true}
+func (a *Analyzer) rejectAll(sql, reason string, declared int, fp string) *Analysis {
+	return &Analysis{SQL: RejectSQL("0A000", reason), Reject: reason, Touches: true, Fingerprint: fp,
+		ClientParams: maxInt(declared, countParams(sql)), Rewritten: true, Cacheable: true}
+}
+
+// countParams returns the highest $n placeholder in sql (0 if none or if sql
+// cannot be scanned). Drivers such as lib/pq declare no parameter types in
+// Parse, so the declared count alone can be too low.
+func countParams(sql string) int {
+	res, err := pg_query.Scan(sql)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, t := range res.Tokens {
+		if t.Token != pg_query.Token_PARAM || int(t.End) > len(sql) || t.Start+1 >= t.End {
+			continue
+		}
+		if v, err := strconv.Atoi(sql[t.Start+1 : t.End]); err == nil && v > n && v <= maxParams {
+			n = v
+		}
+	}
+	return n
 }
 
 func maxInt(a, b int) int {

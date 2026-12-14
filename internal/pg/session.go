@@ -865,7 +865,11 @@ func (s *session) adjustParamDesc(st *stmtState, body []byte) []byte {
 			}
 		}
 		pd.ParameterOIDs = oids
-	} else if len(pd.ParameterOIDs) > want {
+	} else if st.an.Params != nil && len(pd.ParameterOIDs) > want {
+		// Only a rewrite that added parameters (blind indexes) has extra ones
+		// to hide. Anything else is the client's statement as sent: forward
+		// PostgreSQL's description untouched, since drivers such as lib/pq
+		// declare no parameter types and learn the count from it.
 		pd.ParameterOIDs = pd.ParameterOIDs[:want]
 	} else {
 		return body

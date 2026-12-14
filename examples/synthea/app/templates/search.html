@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block body %}
+{% if error %}<p class="err">Search failed: {{ error }}</p>{% endif %}
+{% if term and not error %}<h2>{{ rows|length }} match{{ '' if rows|length == 1 else 'es' }} for {{ kind }} “{{ term }}”</h2>
+<table><tr><th>Name</th><th>Born</th><th>City</th></tr>
+{% for r in rows %}<tr><td><a href="/patients/{{ r.id }}">{{ r.first }} {{ r.last }}</a></td><td>{{ r.birthdate }}</td><td>{{ r.city }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}

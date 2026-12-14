@@ -1,0 +1,226 @@
+{
+ "checks": [
+  {
+   "name": "SSN search finds 8bf92fdc-0cff-4945-b5a9-7fb8ddbee686",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search without dashes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "driver's licence search",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "last-name search is case-insensitive through the proxy",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "chart shows plaintext identity and the same clinical data as direct",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search finds ba756dea-d446-44aa-a3cd-304fcb047bee",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search without dashes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "driver's licence search",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "last-name search is case-insensitive through the proxy",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "chart shows plaintext identity and the same clinical data as direct",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search finds a28437ae-41af-497f-92f7-f1ed28d35a74",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search without dashes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "driver's licence search",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "last-name search is case-insensitive through the proxy",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "chart shows plaintext identity and the same clinical data as direct",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search finds be8fc232-6d5c-4d97-9a1b-f9b17e06c3ff",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search without dashes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "driver's licence search",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "last-name search is case-insensitive through the proxy",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "chart shows plaintext identity and the same clinical data as direct",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search finds ed043572-d676-4b8b-86d0-435151812fd4",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "SSN search without dashes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "driver's licence search",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "last-name search is case-insensitive through the proxy",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "chart shows plaintext identity and the same clinical data as direct",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "prefix search works directly",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "prefix search is refused through the proxy with a clear error",
+   "ok": true,
+   "detail": "0A000: hedgerow: LIKE is not supported on protected column public.patients.last"
+  },
+  {
+   "name": "app keeps working after the refusal",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "register a patient",
+   "ok": true,
+   "detail": "HTTP 303"
+  },
+  {
+   "name": "new patient found by SSN",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "new patient's identifiers are ciphertext in the database",
+   "ok": true,
+   "detail": "ssn, first, last, address, drivers"
+  },
+  {
+   "name": "duplicate SSN is rejected by the unique constraint",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "address update shows on the chart",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "updated address is ciphertext in the database",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "pgweb lists tables through the proxy",
+   "ok": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "name": "pgweb shows the patients table structure",
+   "ok": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "name": "pgweb table browser shows the analyst masked names, ciphertext SSNs, redacted addresses",
+   "ok": true,
+   "detail": "25 rows"
+  },
+  {
+   "name": "pgweb sort by a protected column is refused, not run on ciphertext",
+   "ok": true,
+   "detail": "HTTP 400: {\"error\":\"pq: hedgerow: protected column public.patients.last cannot be used in ORDER BY\",\"status\":400}"
+  },
+  {
+   "name": "pgweb browses and sorts an unprotected table",
+   "ok": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "name": "pgweb SQL editor runs an analytic query",
+   "ok": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "name": "pgweb SQL editor shows the refusal for GROUP BY a protected column",
+   "ok": true,
+   "detail": "{\"error\":\"pq: hedgerow: protected column public.patients.last cannot be used in GROUP BY\",\"status\":400}"
+  },
+  {
+   "name": "pgweb table info (size, row estimate)",
+   "ok": true,
+   "detail": "HTTP 200"
+  }
+ ],
+ "timings": {
+  "home (recently seen)|direct": 12.76395699997579,
+  "home (recently seen)|proxy": 12.426890499995125,
+  "search by SSN|direct": 1.0958940000307393,
+  "search by SSN|proxy": 1.4180234999798813,
+  "search by driver's licence|direct": 1.066659000002801,
+  "search by driver's licence|proxy": 1.3944975000015347,
+  "search by last name|direct": 1.198978000019224,
+  "search by last name|proxy": 1.3169604999632156,
+  "patient chart|direct": 2.8271489999838195,
+  "patient chart|proxy": 4.066218500014429
+ }
+}

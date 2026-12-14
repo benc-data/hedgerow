@@ -1,0 +1,42 @@
+# Real-world test policy: Synthea patient records. See docs/policy-reference.md.
+version: 1
+mode: enforce
+
+keys:
+  provider: local
+  local:
+    root_key_file: /secrets/root.key
+
+audit:
+  path: /var/lib/hedgerow/audit.jsonl
+
+canary:
+  email_domain: canary.example.org   # required by the policy schema even though this test plants no canaries
+
+callers:
+  # The front-desk web app: full access, with a ceiling on bulk decryption.
+  clinic_app: { default: plaintext, max_decrypts_per_minute: 20000, on_limit: block }
+  # Warehouse queries and BI tools: masked names, identifiers as ciphertext.
+  analyst:
+    default: masked
+    fields:
+      public.patients.ssn: ciphertext
+      public.patients.drivers: ciphertext
+      public.patients.passport: ciphertext
+  "*": { default: ciphertext }
+
+postgres:
+  listen: 0.0.0.0:6432
+  upstream: postgres:5432
+  catalog_dsn_env: HEDGEROW_PG_CATALOG_DSN
+  tables:
+    public.patients:
+      primary_key: id
+      columns:
+        ssn:      { encrypt: true, blind_index: true, normalize: digits_only, mask: last4 }
+        drivers:  { encrypt: true, blind_index: true, normalize: lower_trim, mask: last4 }
+        passport: { encrypt: true, mask: redact }
+        first:    { encrypt: true, mask: initials }
+        last:     { encrypt: true, blind_index: true, normalize: lower_trim, mask: initials }
+        maiden:   { encrypt: true, mask: redact }
+        address:  { encrypt: true, mask: redact }

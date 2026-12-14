@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block body %}
+{% if saved %}<p class="ok">Address saved.</p>{% endif %}
+<h2 id="name">{{ p.prefix or '' }} {{ p.first }} {{ p.last }}</h2>
+<div class="grid">
+<div><b>SSN</b><span id="ssn">{{ p.ssn }}</span></div><div><b>Driver's licence</b>{{ p.drivers or '—' }}</div>
+<div><b>Passport</b>{{ p.passport or '—' }}</div><div><b>Born</b>{{ p.birthdate }}</div>
+<div><b>Gender</b>{{ p.gender }}</div><div><b>Maiden name</b>{{ p.maiden or '—' }}</div>
+<div><b>Address</b><span id="address">{{ p.address }}</span>, {{ p.city }} {{ p.zip or '' }}</div>
+<div><b>Marital</b>{{ p.marital or '—' }}</div><div><b>Born in</b>{{ p.birthplace or '—' }}</div>
+</div>
+<h3>Latest vitals</h3><table><tr><th>Measure</th><th>Value</th><th>Date</th></tr>
+{% for v in vitals %}<tr><td>{{ v.description }}</td><td>{{ v.value }} {{ v.units }}</td><td>{{ v.date.strftime('%Y-%m-%d') }}</td></tr>{% endfor %}</table>
+<h3>Active conditions ({{ conditions|length }})</h3><table id="conditions"><tr><th>Since</th><th>Condition</th></tr>
+{% for c in conditions %}<tr><td>{{ c.start }}</td><td>{{ c.description }}</td></tr>{% endfor %}</table>
+<h3>Current medications ({{ meds|length }})</h3><table><tr><th>Since</th><th>Medication</th><th>Dispenses</th></tr>
+{% for m in meds %}<tr><td>{{ m.start.strftime('%Y-%m-%d') }}</td><td>{{ m.description }}</td><td>{{ m.dispenses }}</td></tr>{% endfor %}</table>
+<h3>Recent visits</h3><table><tr><th>Date</th><th>Type</th><th>Reason</th><th>Provider</th><th>Where</th><th>Claim</th></tr>
+{% for e in visits %}<tr><td>{{ e.start.strftime('%Y-%m-%d') }}</td><td>{{ e.encounterclass }}</td><td>{{ e.description }}</td>
+<td>{{ e.provider }}</td><td>{{ e.organization }}</td><td>${{ '%.2f'|format(e.total_claim_cost or 0) }}</td></tr>{% endfor %}</table>
+<h3>Update address</h3>
+<form class="row" method="post" action="/patients/{{ p.id }}/address">
+<input name="address" value="{{ p.address }}" size="34"><input name="city" value="{{ p.city }}"><input name="zip" value="{{ p.zip or '' }}" size="7">
+<button>Save</button></form>
+{% endblock %}
