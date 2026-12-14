@@ -108,10 +108,18 @@ func TestPGClientTLS(t *testing.T) {
 	// libpq clients, as found: psql (both SSLRequest and PostgreSQL 17
 	// direct TLS) and psycopg.
 	if psql, err := exec.LookPath("psql"); err == nil {
-		for _, neg := range []string{"postgres", "direct"} {
+		// sslnegotiation (and direct TLS) arrived in libpq 17.
+		modes := []string{""}
+		if v, _ := exec.Command(psql, "--version").Output(); psqlMajor(string(v)) >= 17 {
+			modes = []string{"postgres", "direct"}
+		}
+		for _, neg := range modes {
 			n := len(p.tlsLogs("client tls"))
 			host, port, _ := strings.Cut(p.pgAddr, ":")
-			conn := fmt.Sprintf("host=%s port=%s dbname=%s user=app_rw sslmode=verify-full sslrootcert=%s sslnegotiation=%s", host, port, db.name, certs.CA, neg)
+			conn := fmt.Sprintf("host=%s port=%s dbname=%s user=app_rw sslmode=verify-full sslrootcert=%s", host, port, db.name, certs.CA)
+			if neg != "" {
+				conn += " sslnegotiation=" + neg
+			}
 			cmd := exec.Command(psql, conn, "-Atc", "SELECT 1")
 			cmd.Env = append(os.Environ(), "PGPASSWORD=app_rw")
 			out, err := cmd.CombinedOutput()
@@ -164,6 +172,18 @@ func runNode(t *testing.T, p *proxy, script string, args ...string) (string, tls
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	return string(out), p.lastTLS(t, "client tls", n), true
+}
+
+// psqlMajor parses "psql (PostgreSQL) 17.12 (Homebrew)" into 17, or 0.
+func psqlMajor(v string) int {
+	for _, f := range strings.Fields(v) {
+		if f[0] >= '0' && f[0] <= '9' {
+			var major int
+			_, _ = fmt.Sscanf(f, "%d", &major)
+			return major
+		}
+	}
+	return 0
 }
 
 // TestPGRequirePostQuantum: with require_post_quantum, classical-only
