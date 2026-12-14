@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -17,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 
 	"github.com/benc-data/hedgerow/internal/policy"
+	"github.com/benc-data/hedgerow/internal/tlsconf"
 )
 
 // RootKeyLen is the size of the root key in bytes.
@@ -34,11 +37,11 @@ func FromPolicy(ctx context.Context, p *policy.Policy) (KeyProvider, error) {
 	case "local":
 		return &LocalFile{Path: p.Keys.Local.RootKeyFile}, nil
 	case "aws-kms":
-		client, err := NewKMSClient(ctx, p.Keys.AWSKMS.Region, p.Keys.AWSKMS.Endpoint)
+		client, rec, err := NewKMSClient(ctx, p.Keys.AWSKMS.Region, p.Keys.AWSKMS.Endpoint)
 		if err != nil {
 			return nil, err
 		}
-		return &AWSKMS{Client: client, KeyID: p.Keys.AWSKMS.KeyID, WrappedFile: p.Keys.AWSKMS.WrappedRootKeyFile}, nil
+		return &AWSKMS{Client: client, KeyID: p.Keys.AWSKMS.KeyID, WrappedFile: p.Keys.AWSKMS.WrappedRootKeyFile, TLS: rec}, nil
 	default:
 		return nil, fmt.Errorf("unknown key provider %q", p.Keys.Provider)
 	}
@@ -124,21 +127,24 @@ type KMSAPI interface {
 
 // NewKMSClient builds a KMS client from the default AWS configuration.
 // endpoint overrides the service URL (LocalStack); it may also come from
-// AWS_ENDPOINT_URL.
-func NewKMSClient(ctx context.Context, region, endpoint string) (*kms.Client, error) {
-	var opts []func(*config.LoadOptions) error
+// AWS_ENDPOINT_URL. The SDK's HTTP client uses Go's default TLS settings,
+// which offer hybrid post-quantum key exchange (X25519MLKEM768); the
+// returned recorder reports what was negotiated.
+func NewKMSClient(ctx context.Context, region, endpoint string) (*kms.Client, *tlsconf.RecordingClient, error) {
+	rec := &tlsconf.RecordingClient{Client: &http.Client{Timeout: 30 * time.Second}}
+	opts := []func(*config.LoadOptions) error{config.WithHTTPClient(rec)}
 	if region != "" {
 		opts = append(opts, config.WithRegion(region))
 	}
 	cfg, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("aws config: %w", err)
+		return nil, nil, fmt.Errorf("aws config: %w", err)
 	}
 	return kms.NewFromConfig(cfg, func(o *kms.Options) {
 		if endpoint != "" {
 			o.BaseEndpoint = aws.String(endpoint)
 		}
-	}), nil
+	}), rec, nil
 }
 
 // AWSKMS unwraps a KMS-wrapped root key at startup.
@@ -146,6 +152,9 @@ type AWSKMS struct {
 	Client      KMSAPI
 	KeyID       string
 	WrappedFile string
+	// TLS records how the client reached KMS (nil in tests with a fake
+	// client).
+	TLS *tlsconf.RecordingClient
 }
 
 // RootKey implements KeyProvider.

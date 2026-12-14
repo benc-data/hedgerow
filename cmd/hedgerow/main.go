@@ -269,7 +269,7 @@ func keygenCmd(g *globals) *cobra.Command {
 				if keyID == "" {
 					return errors.New("--key-id is required for aws-kms")
 				}
-				client, err := keys.NewKMSClient(c.Context(), region, envOr("AWS_ENDPOINT_URL", endpoint))
+				client, _, err := keys.NewKMSClient(c.Context(), region, envOr("AWS_ENDPOINT_URL", endpoint))
 				if err != nil {
 					return err
 				}

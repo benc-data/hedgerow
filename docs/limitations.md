@@ -38,8 +38,11 @@ forwarding a protected value unprotected.
 - **Clients with DDL rights.** A client allowed to create triggers or functions directly on
   the server can route plaintext into a protected table in ways the proxy cannot see. The
   lock-down step in the README removes those rights from application roles.
-- **No client TLS yet.** The proxy listens in plaintext and connects to the databases
-  without TLS. Run it on a trusted network or a sidecar. TLS is the next milestone (S1).
+- **TLS is optional and off by default.** Configure `tls:` and `upstream_tls:`
+  ([tls.md](tls.md)); without them the proxy listens and connects in plaintext.
+  Certificates are read at startup (restart to rotate), client certificates (mTLS) are
+  not supported, and post-quantum key exchange to MongoDB needs a server built with
+  OpenSSL 3.5 or newer (MongoDB 9 images).
 - **Single root key per proxy.** Key generations are supported in the envelope, but there is
   no rotation command yet, and there are no per-person keys (S2).
 - **Honeywords for password hashes** are not implemented (S3).

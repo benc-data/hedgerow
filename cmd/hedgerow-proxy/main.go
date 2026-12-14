@@ -60,6 +60,9 @@ func run(policyPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if k, ok := provider.(*keys.AWSKMS); ok && k.TLS != nil {
+		k.TLS.LogKMS(log)
+	}
 	ring, err := crypto.NewKeyring(root)
 	for i := range root {
 		root[i] = 0
@@ -107,7 +110,10 @@ func run(policyPath string, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		srv := pg.NewServer(eng, cat, pol.Postgres.Upstream)
+		srv, err := pg.NewServer(eng, cat, pol.Postgres.Upstream)
+		if err != nil {
+			return err
+		}
 		wg.Add(1)
 		go func() { defer wg.Done(); errs <- srv.Serve(ctx, ln) }()
 	}
@@ -116,7 +122,10 @@ func run(policyPath string, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		srv := mongo.NewServer(eng, pol.Mongo.Upstream)
+		srv, err := mongo.NewServer(eng, pol.Mongo.Upstream)
+		if err != nil {
+			return err
+		}
 		wg.Add(1)
 		go func() { defer wg.Done(); errs <- srv.Serve(ctx, ln) }()
 	}

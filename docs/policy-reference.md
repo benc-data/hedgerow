@@ -46,6 +46,7 @@ postgres:
   listen: 0.0.0.0:6432
   upstream: db.internal:5432
   catalog_dsn_env: HEDGEROW_PG_CATALOG_DSN   # env var holding a DSN for catalog reads
+  # upstream_tls: { ca_file: ./tls/db-ca.pem, server_name: db.internal }  # verified TLS
   tables:
     public.users:          # schema.table, lower-case identifiers
       primary_key: id      # used by backfill, verify and rollback
@@ -57,11 +58,17 @@ postgres:
 mongo:
   listen: 0.0.0.0:27018
   upstream: mongo.internal:27017
+  # upstream_tls: { ca_file: ./tls/mongo-ca.pem }
   collections:
     app.customers:         # db.collection
       fields:
         email:          { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }
         address.street: { encrypt: true, mask: redact }   # dotted paths into sub-documents
+
+tls:                       # optional; client-facing TLS on both listeners (docs/tls.md)
+  cert_file: ./tls/server.pem
+  key_file: ./tls/server.key
+  require_post_quantum: false   # true = hybrid ML-KEM key exchange only (TLS 1.3)
 
 limits:                    # optional; protects both client listeners
   max_connections: 1000    # per listener; extra connections are closed at once

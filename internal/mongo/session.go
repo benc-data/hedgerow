@@ -2,6 +2,8 @@ package mongo
 
 import (
 	"bufio"
+	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,13 +11,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/benc-data/hedgerow/internal/brand"
 	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/protect"
+	"github.com/benc-data/hedgerow/internal/tlsconf"
 )
 
 const bufSize = 64 << 10
@@ -62,10 +64,25 @@ func newSession(srv *Server, c net.Conn) *session {
 
 func (s *session) run() {
 	defer func() { _ = s.client.Close() }()
-	up, err := net.DialTimeout("tcp", s.srv.upstream, 10*time.Second)
+	if s.srv.tls != nil {
+		s.guard.Handshake()
+		tc := tls.Server(s.client, s.srv.tls)
+		if err := tc.HandshakeContext(context.Background()); err != nil {
+			s.log.Info("client tls handshake failed", "err", err)
+			return
+		}
+		s.client = tc
+		s.cr = bufio.NewReaderSize(tc, bufSize)
+		s.guard.Conn = tc
+		s.log.Info("client tls", tlsconf.Attrs(tc.ConnectionState())...)
+	}
+	up, upState, err := s.srv.dialUpstream()
 	if err != nil {
 		s.log.Error("upstream unreachable", "err", err)
 		return
+	}
+	if upState != nil {
+		s.log.Info("upstream tls", tlsconf.Attrs(*upState)...)
 	}
 	s.server = up
 	s.sr = bufio.NewReaderSize(up, bufSize)

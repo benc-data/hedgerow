@@ -147,14 +147,17 @@ Stop writers, or switch the proxy to observe mode, before rolling back.
 | Unique constraints | ✅ via the blind index | ✅ via the blind index |
 | Ranges, `LIKE`/regex, sort, aggregates on protected fields | ❌ refused | ❌ refused |
 | Tested drivers | pgx, psycopg 3 + SQLAlchemy, node-postgres, psql | Go driver, pymongo, Node driver |
+| TLS with post-quantum key exchange (X25519MLKEM768) | ✅ clients and PostgreSQL 18 + OpenSSL 3.5 | ✅ clients and MongoDB 9 (MongoDB 8: classical) |
 
 The full list is in [docs/limitations.md](docs/limitations.md).
 
 ## Documentation
 
 - [Policy reference](docs/policy-reference.md)
+- [TLS and post-quantum key exchange](docs/tls.md)
 - [Threat model](docs/threat-model.md): what is protected, and what the database can
   still learn
+- [Security review](docs/security-review.md)
 - [Limitations](docs/limitations.md)
 - [Benchmarks](docs/benchmarks.md)
 - [SPEC.md](SPEC.md): the build plan

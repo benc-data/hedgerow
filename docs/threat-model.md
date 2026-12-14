@@ -17,7 +17,7 @@ a caller whose policy allows it.
 | Swapping a ciphertext between columns or tables | Yes | The field's namespace and name are bound as AES-GCM associated data. Moving a value fails authentication and alerts `tampered_ciphertext`. |
 | Swapping ciphertexts between rows of the same column | **No** | Associated data does not include the row key, so row A's value decrypts in row B. |
 | Compromise of the proxy host or its memory | **No** | The proxy holds the root key (or a KMS-unwrapped copy) in memory. |
-| Network attacker between app and proxy, or proxy and database | **No (yet)** | No TLS until milestone S1. Run the proxy next to the app or on a trusted network. |
+| Network attacker between app and proxy, or proxy and database | Yes, with `tls:` and `upstream_tls:` | TLS 1.2+ with full certificate verification upstream; hybrid post-quantum X25519MLKEM768 where both ends support it, or required with `require_post_quantum`. Without TLS configured, run the proxy next to the app or on a trusted network. See [tls.md](tls.md). |
 
 ## What the database can still learn
 

@@ -52,7 +52,7 @@ func TestKMSLocalStack(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 	ctx := context.Background()
-	client, err := keys.NewKMSClient(ctx, "us-east-1", endpoint)
+	client, _, err := keys.NewKMSClient(ctx, "us-east-1", endpoint)
 	if err != nil {
 		t.Fatal(err)
 	}

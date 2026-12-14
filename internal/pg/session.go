@@ -2,6 +2,8 @@ package pg
 
 import (
 	"bufio"
+	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/policy"
 	"github.com/benc-data/hedgerow/internal/protect"
+	"github.com/benc-data/hedgerow/internal/tlsconf"
 )
 
 const bufSize = 64 << 10
@@ -79,6 +82,7 @@ type session struct {
 	sw     *bufio.Writer
 	ps     *protect.Session
 	guard  *netguard.Guard
+	tlsOn  bool
 
 	mu      sync.Mutex
 	queue   []*pending
@@ -145,19 +149,54 @@ func (s *session) run() {
 // message and the authentication relay.
 func (s *session) startup() error {
 	for {
+		if s.srv.tls != nil && !s.tlsOn {
+			// PostgreSQL 17 clients with sslnegotiation=direct start the
+			// TLS handshake at once instead of sending SSLRequest.
+			b, err := s.cr.Peek(1)
+			if err != nil {
+				return err
+			}
+			if b[0] == 0x16 {
+				if err := s.startTLS(true); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		pkt, err := readStartup(s.cr)
 		if err != nil {
 			return err
 		}
 		code := binary.BigEndian.Uint32(pkt[4:8])
 		switch code {
-		case codeSSLRequest, codeGSSENCRequest:
+		case codeSSLRequest:
+			if s.srv.tls == nil || s.tlsOn {
+				if _, err := s.client.Write([]byte{'N'}); err != nil {
+					return err
+				}
+				continue
+			}
+			if s.cr.Buffered() > 0 {
+				// Bytes sent before the handshake would be trusted as if
+				// they came over TLS (CVE-2021-23214).
+				return errors.New("client sent data after SSLRequest before the TLS handshake")
+			}
+			if _, err := s.client.Write([]byte{'S'}); err != nil {
+				return err
+			}
+			if err := s.startTLS(false); err != nil {
+				return err
+			}
+			continue
+		case codeGSSENCRequest:
 			if _, err := s.client.Write([]byte{'N'}); err != nil {
 				return err
 			}
 			continue
 		case codeCancelRequest:
-			up, err := net.DialTimeout("tcp", s.srv.upstream, 5*time.Second)
+			// Allowed without TLS: it carries only a process id and a
+			// random key, and older clients always send it in plaintext.
+			up, _, err := s.srv.dialUpstream(5 * time.Second)
 			if err != nil {
 				return err
 			}
@@ -168,6 +207,10 @@ func (s *session) startup() error {
 		}
 		if code>>16 != 3 {
 			return fmt.Errorf("unsupported protocol version %d", code)
+		}
+		if s.srv.tls != nil && !s.tlsOn {
+			s.sendFatal("28000", brand.Prefix+"TLS is required; connect with sslmode=require or stricter")
+			return errors.New("client did not use TLS")
 		}
 		params := startupParams(pkt)
 		if params["replication"] != "" && params["replication"] != "false" {
@@ -181,10 +224,14 @@ func (s *session) startup() error {
 			s.sendFatal("3D000", brand.Prefix+"this proxy serves database "+want+" only")
 			return fmt.Errorf("client asked for database %q; proxy serves %q", dbname, want)
 		}
-		up, err := net.DialTimeout("tcp", s.srv.upstream, 10*time.Second)
+		up, upState, err := s.srv.dialUpstream(10 * time.Second)
 		if err != nil {
+			s.log.Error("upstream connection failed", "err", err)
 			s.sendFatal("08006", brand.Prefix+"upstream database is unreachable")
 			return err
+		}
+		if upState != nil {
+			s.log.Info("upstream tls", tlsconf.Attrs(*upState)...)
 		}
 		s.server = up
 		s.sr = bufio.NewReaderSize(up, bufSize)
@@ -197,6 +244,38 @@ func (s *session) startup() error {
 		return s.authRelay()
 	}
 }
+
+// startTLS performs the client TLS handshake. direct is true for
+// PostgreSQL 17 direct TLS (no SSLRequest), which uses ALPN "postgresql".
+func (s *session) startTLS(direct bool) error {
+	cfg := s.srv.tls
+	if direct {
+		cfg = cfg.Clone()
+		cfg.NextProtos = []string{"postgresql"}
+	}
+	// prefixConn hands the TLS layer any bytes already buffered (the start
+	// of a direct ClientHello).
+	tc := tls.Server(&prefixConn{Conn: s.client, r: s.cr}, cfg)
+	if err := tc.HandshakeContext(context.Background()); err != nil {
+		return fmt.Errorf("client tls handshake: %w", err)
+	}
+	s.client = tc
+	s.cr = bufio.NewReaderSize(tc, bufSize)
+	s.cw = bufio.NewWriterSize(tc, bufSize)
+	s.guard.Conn = tc
+	s.tlsOn = true
+	s.log.Info("client tls", append(tlsconf.Attrs(tc.ConnectionState()), "direct", direct)...)
+	return nil
+}
+
+// prefixConn reads through a bufio.Reader that may already hold bytes from
+// the connection.
+type prefixConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (p *prefixConn) Read(b []byte) (int, error) { return p.r.Read(b) }
 
 func (s *session) sendFatal(code, msg string) {
 	b, _ := (&pgproto3.ErrorResponse{Severity: "FATAL", SeverityUnlocalized: "FATAL", Code: code, Message: msg}).Encode(nil)

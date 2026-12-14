@@ -5,14 +5,18 @@ package mongo
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/policy"
 	"github.com/benc-data/hedgerow/internal/protect"
+	"github.com/benc-data/hedgerow/internal/tlsconf"
 )
 
 // Server accepts client connections and proxies each over its own upstream
@@ -25,12 +29,14 @@ type Server struct {
 	colls     map[string]*collInfo
 	protected protectedSet // protected collections by name and namespace
 	limits    netguard.Limits
+	tls       *tls.Config // client-facing; nil = plaintext
+	upTLS     *tls.Config // to the database; nil = plaintext
 
 	wg sync.WaitGroup
 }
 
 // NewServer wires a MongoDB proxy server.
-func NewServer(eng *protect.Engine, upstream string) *Server {
+func NewServer(eng *protect.Engine, upstream string) (*Server, error) {
 	s := &Server{
 		eng:       eng,
 		upstream:  upstream,
@@ -45,7 +51,34 @@ func NewServer(eng *protect.Engine, upstream string) *Server {
 			s.colls[ns] = newCollInfo(ns, c)
 		}
 	}
-	return s
+	var err error
+	if s.tls, err = tlsconf.Server(eng.Policy.TLS); err != nil {
+		return nil, err
+	}
+	if eng.Policy.Mongo != nil {
+		if s.upTLS, err = tlsconf.Upstream(eng.Policy.Mongo.UpstreamTLS, upstream); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+// dialUpstream connects to the database, with TLS and full certificate
+// verification when upstream_tls is configured.
+func (s *Server) dialUpstream() (net.Conn, *tls.ConnectionState, error) {
+	c, err := net.DialTimeout("tcp", s.upstream, 10*time.Second)
+	if err != nil || s.upTLS == nil {
+		return c, nil, err
+	}
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	tc := tls.Client(c, s.upTLS)
+	if err := tc.HandshakeContext(context.Background()); err != nil {
+		_ = c.Close()
+		return nil, nil, fmt.Errorf("upstream tls: %w", err)
+	}
+	_ = c.SetDeadline(time.Time{})
+	st := tc.ConnectionState()
+	return tc, &st, nil
 }
 
 func (s *Server) info(db, coll string) *collInfo {
@@ -64,7 +97,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
-	s.log.Info("mongo proxy listening", "addr", ln.Addr().String(), "upstream", s.upstream, "mode", string(s.eng.Policy.Mode))
+	s.log.Info("mongo proxy listening", "addr", ln.Addr().String(), "upstream", s.upstream, "mode", string(s.eng.Policy.Mode),
+		"client_tls", s.tls != nil, "upstream_tls", s.upTLS != nil)
 	for {
 		c, err := ln.Accept()
 		if err != nil {

@@ -117,8 +117,14 @@ CREATE TABLE orders (id serial PRIMARY KEY, user_id int, note text);
 // superuser; pass usersDDL for a prepared (protected) schema.
 func newPGDB(t *testing.T, ddl string) *pgDB {
 	t.Helper()
+	return newPGDBAt(t, pgAdminDSN, ddl)
+}
+
+// newPGDBAt is newPGDB on the server adminDSN points at.
+func newPGDBAt(t *testing.T, adminDSN, ddl string) *pgDB {
+	t.Helper()
 	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, pgAdminDSN)
+	admin, err := pgx.Connect(ctx, adminDSN)
 	if err != nil {
 		t.Fatalf("connect admin: %v", err)
 	}
@@ -137,12 +143,12 @@ func newPGDB(t *testing.T, ddl string) *pgDB {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	u, _ := url.Parse(pgAdminDSN)
+	u, _ := url.Parse(adminDSN)
 	d := &pgDB{name: name, host: u.Hostname(), port: u.Port()}
 	u.Path = "/" + name
 	d.adminDSN = u.String()
 	t.Cleanup(func() {
-		a, err := pgx.Connect(context.Background(), pgAdminDSN)
+		a, err := pgx.Connect(context.Background(), adminDSN)
 		if err == nil {
 			_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 			a.Close(context.Background())
@@ -219,11 +225,13 @@ mongo:
 `
 
 type proxyOpts struct {
-	mode     string
-	onCanary string
-	limit    int
-	mongoDB  string // database name to use in place of "app"
-	keyFile  string // reuse an existing key file
+	mode          string
+	onCanary      string
+	limit         int
+	mongoDB       string // database name to use in place of "app"
+	keyFile       string // reuse an existing key file
+	pgUpstream    string // override the PostgreSQL upstream address
+	mongoUpstream string // override the MongoDB upstream address
 	// policyEdit, when set, rewrites the policy text before it is parsed.
 	policyEdit func(string) string
 }
@@ -345,10 +353,17 @@ func startProxy(t *testing.T, db *pgDB, o proxyOpts) *proxy {
 	if db != nil {
 		pgUp = db.host + ":" + db.port
 	}
+	if o.pgUpstream != "" {
+		pgUp = o.pgUpstream
+	}
+	mongoUp := o.mongoUpstream
+	if mongoUp == "" {
+		mongoUp = mongoHostPort()
+	}
 	src := policyTemplate
 	for k, v := range map[string]string{
 		"{{mode}}": o.mode, "{{keyfile}}": o.keyFile, "{{webhook}}": alerts.srv.URL + "/hook", "{{on_canary}}": o.onCanary,
-		"{{audit}}": p.auditPath, "{{limit}}": fmt.Sprint(o.limit), "{{pg_upstream}}": pgUp, "{{mongo_upstream}}": mongoHostPort(),
+		"{{audit}}": p.auditPath, "{{limit}}": fmt.Sprint(o.limit), "{{pg_upstream}}": pgUp, "{{mongo_upstream}}": mongoUp,
 	} {
 		src = strings.ReplaceAll(src, k, v)
 	}
@@ -389,15 +404,25 @@ func startProxy(t *testing.T, db *pgDB, o proxyOpts) *proxy {
 			t.Fatal(err)
 		}
 		p.pgAddr = ln.Addr().String()
-		go func() { _ = pg.NewServer(p.eng, cat, pgUp).Serve(ctx, ln) }()
+		srv, err := pg.NewServer(p.eng, cat, pgUp)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		go func() { _ = srv.Serve(ctx, ln) }()
 	}
-	if mongoURI != "" {
+	if mongoURI != "" || o.mongoUpstream != "" {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		p.mongoAddr = ln.Addr().String()
-		go func() { _ = mongo.NewServer(p.eng, mongoHostPort()).Serve(ctx, ln) }()
+		srv, err := mongo.NewServer(p.eng, mongoUp)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		go func() { _ = srv.Serve(ctx, ln) }()
 	}
 	t.Cleanup(func() {
 		cancel()
