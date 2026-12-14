@@ -15,7 +15,7 @@ queries. Only the connection string changes.
   indexes, and unique constraints carry over.
 - **Per-caller views.** The app sees plaintext, analysts see `j***@example.com`, and anyone
   else sees ciphertext.
-- **Canaries.** Plant decoy records; reading one sends a webhook alert within a second.
+- **Canaries.** Plant decoy records; reading one through the proxy sends a webhook alert within a second.
 - **Limits and audit.** Per-caller decrypt rate limits stop bulk exfiltration, and a JSON
   audit log records who decrypted which fields (names and counts, never values).
 - **Migration CLI.** `scan`, `prepare`, `backfill`, `verify` and `rollback` move a live
@@ -25,6 +25,8 @@ queries. Only the connection string changes.
 > security review. Read [docs/limitations.md](docs/limitations.md) and
 > [docs/threat-model.md](docs/threat-model.md) before you use it with real data. Please
 > [report issues](https://github.com/benc-data/hedgerow/issues).
+
+Built alongside Claude Code; humans review and own every change.
 
 ## Is Hedgerow a fit?
 
