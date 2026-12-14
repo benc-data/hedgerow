@@ -124,6 +124,13 @@ func TestValidationErrors(t *testing.T) {
 		{"mongo path", "address.street: { encrypt", "address..street: { encrypt", "mongo.collections.app.customers.fields.address..street", 36},
 		{"mongo _id", "address.street: { encrypt", "_id: { encrypt", "mongo.collections.app.customers.fields._id", 36},
 		{"mongo prefix", "address.street: { encrypt", "email.street: { encrypt", "mongo.collections.app.customers.fields.email", 35},
+		{"null field options", "full_name: { encrypt: true, mask: initials }", "full_name: ~", "postgres.tables.public.users.columns.full_name", 28},
+		{"null table", "  tables:\n", "  tables:\n    public.other: ~\n", "postgres.tables.public.other", 23},
+		{"no columns", "      columns:\n        email:     { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }\n        ssn:       { encrypt: true, mask: last4 }\n        full_name: { encrypt: true, mask: initials }\n", "      columns: {}\n", "postgres.tables.public.users.columns", 25},
+		{"pg upstream", "upstream: postgres:5432", "upstream: \"\"", "postgres.upstream", 20},
+		{"mongo listen", "listen: 0.0.0.0:27018", "listen: \"\"", "mongo.listen", 30},
+		{"mongo upstream", "upstream: mongo:27017", "upstream: \"\"", "mongo.upstream", 31},
+		{"no fields", "      fields:\n        email:          { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }\n        address.street: { encrypt: true, mask: redact }\n", "      fields: {}\n", "mongo.collections.app.customers.fields", 34},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
