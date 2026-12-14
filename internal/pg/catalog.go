@@ -178,6 +178,7 @@ func (c *Catalog) Load(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("catalog query: %w", err)
 	}
+	defer rows.Close() // also on a Scan error, so the connection is released
 	type attr struct {
 		oid    uint32
 		attnum uint16

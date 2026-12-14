@@ -55,7 +55,8 @@ containers, and the demo stops with an explanation if it can't see its files.
 Each step prints `PASS` or `FAIL`. Run with `KEEP=1 make demo` to leave the stack running
 and explore it: the app is at http://127.0.0.1:8000/docs, the alert sink at
 http://127.0.0.1:8080/events, the PostgreSQL proxy on `127.0.0.1:6432` and the MongoDB
-proxy on `127.0.0.1:27018`. Stop it with `make compose-down`.
+proxy on `127.0.0.1:27018`. Stop it with `make compose-down`. The demo app and alert sink
+have no authentication: they are published on 127.0.0.1 only, so don't expose them.
 
 ## Using Hedgerow with your own database
 
@@ -113,6 +114,10 @@ Change your apps' connection strings to the proxy (port 6432 for PostgreSQL, 270
 MongoDB, with `directConnection=true`). In observe mode nothing is refused, so watch the
 log for `enforce would reject` and fix or exempt those queries.
 
+> **Observe mode does not encrypt anything.** Writes pass through unchanged and are stored
+> as plaintext, and reads are not decrypted. Use it only briefly, before `backfill`, and
+> switch to `enforce` as soon as the log is quiet.
+
 ### 5. Encrypt existing data
 
 ```sh
@@ -126,6 +131,18 @@ Set `mode: enforce` and restart the proxy. Then make sure **applications can rea
 database only through the proxy**: firewall the database port, restrict `pg_hba.conf`
 or MongoDB's `bindIp`, and keep admin access to a separate, audited path. A client that
 bypasses the proxy writes plaintext, and lookups will not find those rows.
+
+Also:
+
+- **Turn on TLS for anything beyond localhost.** Without the policy's `tls:` and
+  `upstream_tls:` sections, credentials and field values cross the network in the clear on
+  both hops. The proxy warns at startup when it listens beyond loopback without TLS. See
+  [docs/tls.md](docs/tls.md).
+- **Take DDL rights away from application roles.** The proxy refuses DDL on protected tables
+  that it cannot model (triggers, renames, schema moves), but changes made directly on the
+  database are invisible to it. After schema changes, restart the proxy or wait for the next
+  catalog refresh (5 minutes) before relying on new views or partitions being recognised.
+- **Keep webhook tokens out of the policy file:** use `alerts.webhook_url_env`.
 
 ### 7. Plant canaries
 

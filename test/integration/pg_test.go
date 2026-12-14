@@ -494,3 +494,84 @@ func TestPGUndeclaredParamTypes(t *testing.T) {
 		t.Fatalf("stored email = %q, %v", stored, err)
 	}
 }
+
+// TestPGDerivedResults: results that come through subqueries and CTEs are
+// decrypted (PostgreSQL reports their source column); shapes where it reports
+// none (set operations, whole-row values) are refused rather than returning
+// undecrypted envelopes that would also skip canary alerts, the decrypt limit
+// and the audit log.
+func TestPGDerivedResults(t *testing.T) {
+	db := newPGDB(t, usersDDL)
+	p := startProxy(t, db, proxyOpts{})
+	ctx := context.Background()
+	c := connect(t, p.pgDSN(db, "app_rw", "app_rw"), pgx.QueryExecModeCacheStatement)
+	if _, err := c.Exec(ctx, "INSERT INTO users (email, ssn) VALUES ('ada@example.com', '900-11-2222')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"SELECT email FROM (SELECT email FROM users) s",
+		"WITH x AS (SELECT email FROM users) SELECT email FROM x",
+		"WITH RECURSIVE r AS (SELECT email FROM users) SELECT email FROM r",
+		"SELECT x.email FROM users x JOIN LATERAL (SELECT 1) l ON true",
+	} {
+		var got string
+		if err := c.QueryRow(ctx, q).Scan(&got); err != nil || got != "ada@example.com" {
+			t.Errorf("%s: got %q, %v", q, got, err)
+		}
+	}
+	for _, q := range []string{
+		"SELECT email FROM users UNION ALL SELECT email FROM users",
+		"SELECT note FROM orders UNION ALL SELECT email FROM users",
+		"SELECT u FROM users u",
+		"SELECT to_json(u) FROM users u",
+	} {
+		_, err := c.Exec(ctx, q)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "0A000" {
+			t.Errorf("%s: got %v, want SQLSTATE 0A000", q, err)
+		}
+	}
+	var n int
+	if err := c.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("session unusable after refusals: %v", err)
+	}
+}
+
+// TestPGDefaultDeny: DDL the proxy does not model is refused on protected
+// tables (a trigger could store plaintext; SET SCHEMA or RENAME would take
+// the table out of the policy), while routine DDL still works.
+func TestPGDefaultDeny(t *testing.T) {
+	db := newPGDB(t, usersDDL+`
+CREATE FUNCTION plain_email() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.email := 'plain@example.com'; RETURN NEW; END $$;
+CREATE SCHEMA archive;`)
+	p := startProxy(t, db, proxyOpts{})
+	ctx := context.Background()
+	c := connect(t, p.pgDSN(db, "postgres", "postgres"), pgx.QueryExecModeCacheStatement)
+	for _, q := range []string{
+		"CREATE TRIGGER plain BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION plain_email()",
+		"ALTER TABLE users SET SCHEMA archive",
+		"ALTER TABLE users RENAME TO people",
+		"ALTER TABLE users ALTER COLUMN email SET DEFAULT 'plain@example.com'",
+	} {
+		_, err := c.Exec(ctx, q)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "0A000" {
+			t.Errorf("%s: got %v, want SQLSTATE 0A000", q, err)
+		}
+	}
+	for _, q := range []string{
+		"ALTER TABLE users ADD COLUMN nickname text",
+		"CREATE INDEX ON users (created_at)",
+		"CREATE TRIGGER plain BEFORE INSERT ON orders FOR EACH ROW EXECUTE FUNCTION plain_email()",
+	} {
+		if _, err := c.Exec(ctx, q); err != nil && !strings.Contains(err.Error(), "has no field \"email\"") {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	admin := db.admin(t)
+	defer admin.Close(ctx)
+	var triggers int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'users'::regclass AND NOT tgisinternal").Scan(&triggers); err != nil || triggers != 0 {
+		t.Fatalf("trigger on users was created: %d, %v", triggers, err)
+	}
+}

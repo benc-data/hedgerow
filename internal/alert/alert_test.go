@@ -81,3 +81,22 @@ func TestWebhookErrorOmitsURL(t *testing.T) {
 		t.Fatalf("URL in error: %v", err)
 	}
 }
+
+// TestWebhookDoesNotFollowRedirects: a redirect could carry the request (and
+// a token in the URL) to another host.
+func TestWebhookDoesNotFollowRedirects(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	defer other.Close()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/steal", http.StatusTemporaryRedirect)
+	}))
+	defer hook.Close()
+	err := (&Webhook{URL: hook.URL + "/hook?token=s3cr3t-token"}).Send(context.Background(), Event{Kind: "canary_read"})
+	if err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("redirect should fail with its status, got %v", err)
+	}
+	if elsewhere.Load() != 0 {
+		t.Fatal("webhook followed the redirect to another host")
+	}
+}

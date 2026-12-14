@@ -155,6 +155,28 @@ func (g *Guard) Done() {
 	g.AwaitMessage()
 }
 
+// Writer returns a writer to c that bounds each write by MessageTimeout, so
+// a client that stops reading cannot hold its session, and the upstream
+// connection behind it, open forever. With no timeout it returns c.
+func (g *Guard) Writer(c net.Conn) io.Writer {
+	if g == nil || g.Limits.MessageTimeout <= 0 {
+		return c
+	}
+	return &deadlineWriter{c: c, d: g.Limits.MessageTimeout}
+}
+
+type deadlineWriter struct {
+	c net.Conn
+	d time.Duration
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	if err := w.c.SetWriteDeadline(time.Now().Add(w.d)); err != nil {
+		return 0, err
+	}
+	return w.c.Write(p)
+}
+
 // MaxMessage returns the client message size limit, or fallback for a nil
 // Guard.
 func (g *Guard) MaxMessage(fallback int) int {

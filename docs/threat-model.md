@@ -48,8 +48,14 @@ a caller whose policy allows it.
 - Applications reach the database **only** through the proxy. Lock this down with network
   rules or `pg_hba.conf` / MongoDB bind settings. If an app can bypass the proxy, it writes
   plaintext, and lookups through the proxy will not find those rows.
-- Caller identity is the database user name from the startup message (PostgreSQL) or SCRAM
-  (MongoDB). The database still authenticates the user, and the proxy relays the exchange
-  without seeing passwords in a usable form.
+- Caller identity is the database user name from the startup message (PostgreSQL), which the
+  server then authenticates, or the user of a SCRAM conversation that the server confirmed
+  succeeded (MongoDB). Until a MongoDB connection has authenticated it gets the `"*"` view;
+  names the client merely claims (`saslSupportedMechs`, an unfinished `saslStart`) are
+  ignored, and a second successful login as a different user closes the connection. The
+  proxy relays the exchange without seeing passwords in a usable form.
+- PostgreSQL `SET ROLE` and `SET SESSION AUTHORIZATION` change the database's privileges but
+  not the proxy's view, which stays that of the login user. A role switch therefore never
+  widens what a caller sees through the proxy.
 - The proxy never logs, returns in an error, or alerts on a protected value, a key or a blind
   index key. This is enforced by the leak tests in `test/integration/leak_test.go`.

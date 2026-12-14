@@ -43,7 +43,7 @@ services:
     build: { context: .., dockerfile: Dockerfile }   # builds hedgerow:dev for every service
     pull_policy: build
     entrypoint: [ "alert-sink" ]
-    command: []
+    command: [ "-listen", "0.0.0.0:8080" ]   # inside the container; published on 127.0.0.1 only
     ports: [ "127.0.0.1:8080:8080" ]
 
   proxy:

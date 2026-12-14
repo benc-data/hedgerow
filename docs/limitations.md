@@ -35,12 +35,24 @@ forwarding a protected value unprotected.
   blocking them, but responses are still decrypted, masked or left as ciphertext per caller.
 - **Mid-result rate limits.** When a caller exceeds `max_decrypts_per_minute` with
   `on_limit: block`, the client gets an error part-way through the result. On PostgreSQL
-  the server-side transaction is not aborted by that error.
+  the server-side transaction is not aborted by that error, so statements already run in it
+  (including writes) can still be committed. No further protected values are returned
+  until the bucket refills.
 - **Observe mode writes plaintext.** Observe forwards statements unchanged (SPEC.md), so new
   writes to protected fields are stored unencrypted until you switch to enforce.
-- **Clients with DDL rights.** A client allowed to create triggers or functions directly on
-  the server can route plaintext into a protected table in ways the proxy cannot see. The
-  lock-down step in the README removes those rights from application roles.
+- **Clients with DDL rights.** Through the proxy, statement types it does not model are
+  refused when they name a protected table (`CREATE TRIGGER`, `ALTER TABLE ... SET SCHEMA`,
+  renames, `SET DEFAULT` or `TYPE` on a protected column, `CREATE POLICY`, ...), while locks,
+  indexes, grants, `TRUNCATE`, `VACUUM` and `DROP` are allowed. A client that changes the
+  schema directly on the server can still route plaintext into a protected table in ways the
+  proxy cannot see. The lock-down step in the README removes those rights from application
+  roles.
+- **The parse prefilter is by name.** To keep ordinary traffic fast, a statement is parsed
+  only if its text contains the name of a protected table, of a view or child table that
+  depends on one (as of the last catalog refresh), `u&`, or the words `DO`, `FUNCTION` or
+  `PROCEDURE`. A statement can only reach a protected table without naming it through an
+  object the proxy has not seen yet: one created directly on the server since the last
+  refresh, or a function created without going through the proxy.
 - **TLS is optional and off by default.** Configure `tls:` and `upstream_tls:`
   ([tls.md](tls.md)); without them the proxy listens and connects in plaintext.
   Certificates are read at startup (restart to rotate), client certificates (mTLS) are
@@ -64,7 +76,10 @@ forwarding a protected value unprotected.
 - **Not supported on protected tables:** `COPY`, `MERGE`, `CREATE TABLE AS`, views and
   rules over protected tables, `PREPARE`/`EXECUTE` SQL commands (protocol-level prepared
   statements are fine), `INSERT ... SELECT`, SQLAlchemy's `insertmanyvalues` sentinel form,
-  and `= ANY($1)` with an array parameter. `COPY` is refused even when it reads only
+  and `= ANY($1)` with an array parameter. `UNION`, `INTERSECT` and `EXCEPT` (with or
+  without `ALL`) are refused when they output a protected column, and so are whole-row
+  references (`SELECT u FROM users u`, `to_json(u)`): PostgreSQL reports no source column for
+  those results, so the proxy could not decrypt them. Subqueries and CTEs are fine. `COPY` is refused even when it reads only
   unprotected columns, so tools that scan tables with `COPY ... (FORMAT binary)`, such as
   DuckDB's `postgres` extension, cannot read protected tables at all (they can still read
   unprotected tables and use pass-through queries).
@@ -96,10 +111,12 @@ forwarding a protected value unprotected.
   accepted for the initial `hello`/`isMaster`. Any other legacy opcode (`OP_INSERT`,
   `OP_UPDATE`, `OP_DELETE`, ...) closes the connection.
 - **Caller identity comes from SCRAM.** x.509, LDAP and OIDC users are not recognised and
-  get the `"*"` rule.
+  get the `"*"` rule, as does a connection before its SCRAM login succeeds.
 - **`alert_and_block` and retryable reads.** Closing the connection after a canary read makes
   drivers retry on a new connection, which hits the canary again, until the client's timeout
-  expires (about 10 seconds with default settings).
+  expires (about 10 seconds with default settings). Each retry raises another alert. Expect
+  a burst of `canary_read` alerts for one incident, and disable retryable reads in clients
+  that should stop at the first block.
 - **Replica sets and sharded clusters** are untested; the proxy is tested against a
   standalone server with `directConnection=true`.
 

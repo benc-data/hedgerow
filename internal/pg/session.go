@@ -99,13 +99,14 @@ type session struct {
 }
 
 func newSession(srv *Server, c net.Conn) *session {
+	g := &netguard.Guard{Conn: c, Limits: srv.limits}
 	return &session{
 		srv:       srv,
 		log:       srv.log.With("client", c.RemoteAddr().String()),
 		client:    c,
-		guard:     &netguard.Guard{Conn: c, Limits: srv.limits},
+		guard:     g,
 		cr:        bufio.NewReaderSize(c, bufSize),
-		cw:        bufio.NewWriterSize(c, bufSize),
+		cw:        bufio.NewWriterSize(g.Writer(c), bufSize),
 		stmts:     map[string]*stmtState{},
 		portals:   map[string]*portalState{},
 		descCache: map[string]*rowPlan{},
@@ -261,7 +262,7 @@ func (s *session) startTLS(direct bool) error {
 	}
 	s.client = tc
 	s.cr = bufio.NewReaderSize(tc, bufSize)
-	s.cw = bufio.NewWriterSize(tc, bufSize)
+	s.cw = bufio.NewWriterSize(s.guard.Writer(tc), bufSize)
 	s.guard.Conn = tc
 	s.tlsOn = true
 	s.log.Info("client tls", append(tlsconf.Attrs(tc.ConnectionState()), "direct", direct)...)

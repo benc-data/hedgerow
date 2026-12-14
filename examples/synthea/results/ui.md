@@ -1,10 +1,10 @@
 | Page | Direct (ms, median of 10) | Through Hedgerow (ms) |
 |---|---:|---:|
-| home (recently seen) | 12.8 | 12.4 |
-| search by SSN | 1.1 | 1.4 |
-| search by driver's licence | 1.1 | 1.4 |
-| search by last name | 1.2 | 1.3 |
-| patient chart | 2.8 | 4.1 |
+| home (recently seen) | 12.6 | 13.3 |
+| search by SSN | 1.2 | 1.4 |
+| search by driver's licence | 1.2 | 1.3 |
+| search by last name | 1.1 | 1.4 |
+| patient chart | 2.9 | 4.0 |
 
 | Check | Result | Detail |
 |---|---|---|

@@ -113,10 +113,17 @@ func writePrivate(path string, data []byte) error {
 // GenerateLocal writes a new random root key to path (mode 0600).
 func GenerateLocal(path string) error {
 	key := make([]byte, RootKeyLen)
+	defer clear(key)
 	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	return writePrivate(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"))
+	enc := make([]byte, base64.StdEncoding.EncodedLen(len(key))+1)
+	defer clear(enc)
+	base64.StdEncoding.Encode(enc, key)
+	enc[len(enc)-1] = '\n'
+	// Best effort: the buffers are cleared once written, so the key is not
+	// left in memory longer than needed.
+	return writePrivate(path, enc)
 }
 
 // KMSAPI is the subset of the KMS client used here.

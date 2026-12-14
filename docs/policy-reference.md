@@ -23,6 +23,8 @@ keys:
 
 alerts:
   webhook_url: https://hooks.example.com/hedgerow   # optional; http(s) only
+  # webhook_url_env: HEDGEROW_WEBHOOK_URL   # or read it from the environment, for URLs
+  #                                          # that carry a token (Slack, Teams); not both
   on_canary: alert         # alert | alert_and_block (close the connection)
 
 audit:
@@ -74,7 +76,8 @@ tls:                       # optional; client-facing TLS on both listeners (docs
 limits:                    # optional; protects both client listeners
   max_connections: 1000    # per listener; extra connections are closed at once
   handshake_timeout: 30s   # startup and authentication (PostgreSQL), first message (MongoDB)
-  message_timeout: 30s     # a message that has started must arrive in full within this
+  message_timeout: 30s     # a message that has started must arrive in full within this;
+                           # each write to a client must also complete within it
   idle_timeout: 0s         # close clients idle between messages this long; 0 = never
   max_message_bytes: 67108864   # 1 MiB to 1 GiB; larger messages close the connection
 ```

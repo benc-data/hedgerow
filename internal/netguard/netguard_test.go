@@ -155,3 +155,24 @@ func TestRecover(t *testing.T) {
 }
 
 func TestMain(m *testing.M) { os.Exit(m.Run()) }
+
+// TestGuardWriteDeadline: a client that stops reading makes writes fail
+// after MessageTimeout instead of blocking the session forever.
+func TestGuardWriteDeadline(t *testing.T) {
+	a, b := net.Pipe() // writes block until the other end reads; b never does
+	defer a.Close()
+	defer b.Close()
+	g := &Guard{Conn: a, Limits: Limits{MessageTimeout: 100 * time.Millisecond}}
+	start := time.Now()
+	_, err := g.Writer(a).Write(make([]byte, 1024))
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() {
+		t.Fatalf("got %v, want a timeout", err)
+	}
+	if el := time.Since(start); el > 2*time.Second {
+		t.Fatalf("write blocked for %v", el)
+	}
+	if w := (&Guard{Conn: a}).Writer(a); w != io.Writer(a) {
+		t.Fatal("no timeout should return the connection itself")
+	}
+}

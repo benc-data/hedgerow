@@ -42,18 +42,34 @@ func (e *Engine) FieldKeys(ref policy.FieldRef) (*crypto.FieldKeys, error) {
 
 // Session describes one client connection.
 type Session struct {
-	Engine     *Engine
-	Proto      string
+	Engine *Engine
+	Proto  string
+	// User is the authenticated database user. Set it before the session
+	// is shared between goroutines; afterwards use SetUser.
 	User       string
 	ClientAddr string
 	Database   string
+
+	user atomic.Pointer[string] // set by SetUser; overrides User
+}
+
+// SetUser records the authenticated user. It is safe to call while other
+// goroutines read the session.
+func (s *Session) SetUser(u string) { s.user.Store(&u) }
+
+// UserName returns the authenticated user ("" before authentication).
+func (s *Session) UserName() string {
+	if u := s.user.Load(); u != nil {
+		return *u
+	}
+	return s.User
 }
 
 // Caller returns the rule name in force for the session's user.
-func (s *Session) Caller() string { return s.Engine.Policy.CallerName(s.User) }
+func (s *Session) Caller() string { return s.Engine.Policy.CallerName(s.UserName()) }
 
 // Rule returns the caller rule in force.
-func (s *Session) Rule() policy.CallerRule { return s.Engine.Policy.Caller(s.User) }
+func (s *Session) Rule() policy.CallerRule { return s.Engine.Policy.Caller(s.UserName()) }
 
 // LimitExhausted reports whether the caller's decrypt budget is used up and
 // the rule says to block.
@@ -99,7 +115,7 @@ func (st *Statement) SetFingerprint(fp string) { st.fingerprint = fp }
 func (st *Statement) Reveal(ref policy.FieldRef, value string) (string, error) {
 	eng := st.s.Engine
 	key := ref.Key()
-	view := eng.Policy.ViewFor(st.s.User, key)
+	view := eng.Policy.ViewFor(st.s.UserName(), key)
 	fk, err := eng.FieldKeys(ref)
 	if err != nil {
 		return "", err
@@ -161,7 +177,7 @@ func (st *Statement) emit(kind string, ref policy.FieldRef, action string) {
 		Kind:        kind,
 		Proto:       st.s.Proto,
 		Caller:      st.s.Caller(),
-		User:        st.s.User,
+		User:        st.s.UserName(),
 		ClientAddr:  st.s.ClientAddr,
 		Namespace:   ref.Namespace,
 		Field:       ref.Name,
@@ -185,7 +201,7 @@ func (st *Statement) Finish() {
 	ev := audit.Event{
 		Proto:       st.s.Proto,
 		Caller:      st.s.Caller(),
-		User:        st.s.User,
+		User:        st.s.UserName(),
 		ClientAddr:  st.s.ClientAddr,
 		Database:    st.s.Database,
 		Namespaces:  keys(st.namespaces),

@@ -3,6 +3,7 @@ package mongo
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/benc-data/hedgerow/internal/crypto"
 	"github.com/benc-data/hedgerow/internal/policy"
+	"github.com/benc-data/hedgerow/internal/protect"
 )
 
 const mongoPolicy = `version: 1
@@ -385,4 +387,53 @@ func FuzzLegacyQuery(f *testing.F) {
 			t.Fatalf("accepted command %q", d[0].Key)
 		}
 	})
+}
+
+func TestAuthConversation(t *testing.T) {
+	s := &session{ps: &protect.Session{}, log: slog.New(slog.DiscardHandler)}
+	ok := func(done bool) bson.D { return bson.D{{Key: "done", Value: done}, {Key: "ok", Value: 1.0}} }
+	fail := bson.D{{Key: "ok", Value: 0.0}, {Key: "errmsg", Value: "Authentication failed."}}
+
+	s.setCandidate("app_rw")
+	if s.authReply(ok(false)) || s.ps.UserName() != "" {
+		t.Fatal("caller set before the conversation finished")
+	}
+	s.authReply(fail)
+	s.authReply(ok(true)) // a stray done:true with no candidate
+	if s.ps.UserName() != "" {
+		t.Fatalf("failed conversation set caller %q", s.ps.UserName())
+	}
+
+	s.setCandidate("analytics")
+	s.authReply(ok(false))
+	if s.authReply(ok(true)) || s.ps.UserName() != "analytics" {
+		t.Fatalf("caller = %q, want analytics", s.ps.UserName())
+	}
+	s.setCandidate("analytics") // re-authenticating as the same user is harmless
+	if s.authReply(ok(true)) {
+		t.Fatal("same user closed the connection")
+	}
+	s.setCandidate("app_rw")
+	if !s.authReply(ok(true)) {
+		t.Fatal("a second, different user must close the connection")
+	}
+	if s.ps.UserName() != "analytics" {
+		t.Fatalf("caller changed to %q", s.ps.UserName())
+	}
+	s.logoutReply(bson.D{{Key: "ok", Value: 1.0}})
+	if s.ps.UserName() != "" {
+		t.Fatal("logout kept the caller")
+	}
+}
+
+func TestScramUser(t *testing.T) {
+	for payload, want := range map[string]string{
+		"n,,n=app_rw,r=abc":     "app_rw",
+		"n,,n=we=2Cird=3Dx,r=1": "we,ird=x",
+		"garbage":               "",
+	} {
+		if got := scramUser(bson.D{{Key: "payload", Value: bson.Binary{Data: []byte(payload)}}}); got != want {
+			t.Errorf("scramUser(%q) = %q, want %q", payload, got, want)
+		}
+	}
 }

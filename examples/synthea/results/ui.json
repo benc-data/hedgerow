@@ -212,15 +212,15 @@
   }
  ],
  "timings": {
-  "home (recently seen)|direct": 12.76395699997579,
-  "home (recently seen)|proxy": 12.426890499995125,
-  "search by SSN|direct": 1.0958940000307393,
-  "search by SSN|proxy": 1.4180234999798813,
-  "search by driver's licence|direct": 1.066659000002801,
-  "search by driver's licence|proxy": 1.3944975000015347,
-  "search by last name|direct": 1.198978000019224,
-  "search by last name|proxy": 1.3169604999632156,
-  "patient chart|direct": 2.8271489999838195,
-  "patient chart|proxy": 4.066218500014429
+  "home (recently seen)|direct": 12.560077999978603,
+  "home (recently seen)|proxy": 13.253604500050642,
+  "search by SSN|direct": 1.1514335000128995,
+  "search by SSN|proxy": 1.3556365000795267,
+  "search by driver's licence|direct": 1.2457020000056218,
+  "search by driver's licence|proxy": 1.3336579999077003,
+  "search by last name|direct": 1.0939969999981258,
+  "search by last name|proxy": 1.4193020000448087,
+  "patient chart|direct": 2.905352999960087,
+  "patient chart|proxy": 3.999995499953002
  }
 }

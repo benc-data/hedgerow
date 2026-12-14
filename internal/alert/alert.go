@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/benc-data/hedgerow/internal/brand"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -55,6 +56,13 @@ type Webhook struct {
 	Client *http.Client
 }
 
+// defaultClient does not follow redirects: a redirect could carry the
+// request, and a token in its URL path or query, to another host.
+var defaultClient = &http.Client{
+	Timeout:       5 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // Send implements Sink.
 func (w *Webhook) Send(ctx context.Context, ev Event) error {
 	body, err := json.Marshal(struct {
@@ -71,7 +79,7 @@ func (w *Webhook) Send(ctx context.Context, ev Event) error {
 	req.Header.Set("Content-Type", "application/json")
 	c := w.Client
 	if c == nil {
-		c = &http.Client{Timeout: 5 * time.Second}
+		c = defaultClient
 	}
 	resp, err := c.Do(req)
 	if err != nil {
@@ -82,6 +90,8 @@ func (w *Webhook) Send(ctx context.Context, ev Event) error {
 		}
 		return errors.New("webhook request failed")
 	}
+	// Drain a bounded amount so the connection can be reused.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook status %d", resp.StatusCode)

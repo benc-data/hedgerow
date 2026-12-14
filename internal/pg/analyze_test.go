@@ -65,7 +65,9 @@ func TestAnalyzePassThrough(t *testing.T) {
 		"SELECT o.id, u.email FROM orders o JOIN users u ON u.id = o.user_id",
 		"SELECT email FROM (SELECT email FROM users) s",
 		"WITH x AS (SELECT email FROM users) SELECT email FROM x",
-		"SELECT email FROM users UNION ALL SELECT email FROM users",
+		"SELECT id FROM users UNION ALL SELECT id FROM orders",
+		"SELECT o FROM orders o",
+		"SELECT created_at FROM users created_at", // a column, not the whole row
 		"ALTER TABLE users ADD COLUMN nickname text",
 		"SELECT 1 FROM users WHERE EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)",
 	} {
@@ -496,5 +498,79 @@ func TestAnalyzeRejectUndeclaredParams(t *testing.T) {
 		if an.ClientParams != want {
 			t.Errorf("%s: client params = %d, want %d", sql, an.ClientParams, want)
 		}
+	}
+}
+
+// TestAnalyzeUndecryptableShapes: result columns PostgreSQL reports without a
+// source table, so the proxy could not decrypt them, nor alert on canaries,
+// apply the decrypt limit or audit the read. Found by an external review; an
+// integration probe showed UNION ALL returning envelopes to a plaintext caller.
+func TestAnalyzeUndecryptableShapes(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	for _, sql := range []string{
+		"SELECT email FROM users UNION ALL SELECT email FROM users",
+		"SELECT note FROM orders UNION ALL SELECT email FROM users",
+		"SELECT id FROM orders UNION ALL SELECT id, email FROM users",
+		"SELECT email FROM users INTERSECT ALL SELECT email FROM users",
+		"SELECT u FROM users u",
+		"SELECT users FROM users",
+		"SELECT to_json(u) FROM users u",
+		"SELECT row_to_json(x) FROM (SELECT email FROM users) x",
+		"SELECT to_json(u.*) FROM users u",
+		"WITH x AS (SELECT email FROM users) SELECT x FROM x",
+	} {
+		if an := a.Analyze(sql, 0); an.Reject == "" {
+			t.Errorf("%s: expected rejection, got %s", sql, an.SQL)
+		}
+	}
+}
+
+// TestAnalyzeDefaultDeny: statement types the walker does not model are
+// refused when they name a protected table, unless they cannot move values.
+func TestAnalyzeDefaultDeny(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	for _, sql := range []string{
+		"CREATE TRIGGER t BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION f()",
+		"ALTER TABLE users SET SCHEMA archive",
+		"ALTER TABLE users RENAME TO people",
+		"ALTER TABLE users RENAME COLUMN email TO mail",
+		"ALTER TABLE users ALTER COLUMN email SET DEFAULT 'plain@example.com'",
+		"ALTER TABLE users ALTER COLUMN ssn TYPE varchar(20)",
+		"ALTER TABLE users DROP COLUMN email",
+		"ALTER TABLE users INHERIT people",
+		"CREATE POLICY p ON users USING (email = current_user)",
+		"CREATE STATISTICS s ON email, ssn FROM users",
+	} {
+		if an := a.Analyze(sql, 0); an.Reject == "" {
+			t.Errorf("%s: expected rejection", sql)
+		}
+	}
+	for _, sql := range []string{
+		"ALTER TABLE users ADD COLUMN nickname text",
+		"ALTER TABLE users ALTER COLUMN plan SET DEFAULT 'pro'",
+		"ALTER TABLE users RENAME COLUMN plan TO tier",
+		"CREATE INDEX ON users (created_at)",
+		"TRUNCATE users",
+		"LOCK TABLE users IN SHARE MODE",
+		"GRANT SELECT ON users TO analytics",
+		"VACUUM ANALYZE users",
+		"COMMENT ON TABLE users IS 'people'",
+		"DROP TABLE users",
+		"CREATE TRIGGER t BEFORE INSERT ON orders FOR EACH ROW EXECUTE FUNCTION f()",
+		"ALTER TABLE orders RENAME TO purchases",
+	} {
+		if an := a.Analyze(sql, 0); an.Reject != "" {
+			t.Errorf("%s: rejected: %s", sql, an.Reject)
+		}
+	}
+}
+
+func TestAnalyzeCacheSkipsLargeStatements(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	big := "SELECT email FROM users WHERE id IN (" + strings.Repeat("1,", maxCachedSQL/2) + "1)"
+	a.Analyze(big, 0)
+	a.Analyze("SELECT email FROM users WHERE id = 1", 0)
+	if a.lru.Len() != 1 {
+		t.Fatalf("cache holds %d entries, want only the small statement", a.lru.Len())
 	}
 }

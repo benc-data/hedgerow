@@ -382,3 +382,50 @@ func TestMongoTamperedValue(t *testing.T) {
 		t.Fatalf("tampered value: %v", err)
 	}
 }
+
+// TestMongoCallerSpoofing: the caller is whoever the server authenticated,
+// not a name the client claims. Before the fix, a client authenticated as
+// analytics (masked view) could send hello with saslSupportedMechs naming
+// app_rw, or start a SCRAM conversation as app_rw, and get app_rw's
+// plaintext view while MongoDB still authorized it as analytics.
+func TestMongoCallerSpoofing(t *testing.T) {
+	name := newMongoDB(t)
+	p := startProxy(t, nil, proxyOpts{mongoDB: name})
+	ctx := context.Background()
+	app := p.mongoClient(t, name, "app_rw").Database(name).Collection("customers")
+	if _, err := app.InsertOne(ctx, bson.D{{Key: "email", Value: "jane@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// One connection, so every command below shares the authenticated session.
+	c, err := mongo.Connect(options.Client().ApplyURI(p.mongoURL(name, "analytics")).
+		SetMaxPoolSize(1).SetMinPoolSize(1).SetTimeout(10 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Disconnect(context.Background()) })
+	db := c.Database(name)
+	read := func(step string) {
+		t.Helper()
+		var d bson.M
+		if err := db.Collection("customers").FindOne(ctx, bson.D{}).Decode(&d); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if d["email"] != "j***@example.com" {
+			t.Fatalf("%s: analytics must keep its masked view, got email %v", step, d["email"])
+		}
+	}
+	read("authenticated as analytics")
+
+	if err := db.RunCommand(ctx, bson.D{{Key: "hello", Value: 1},
+		{Key: "saslSupportedMechs", Value: name + ".app_rw"}}).Err(); err != nil {
+		t.Fatalf("hello: %v", err)
+	}
+	read("after hello claiming app_rw")
+
+	// A SCRAM conversation the server never completes must not change the caller.
+	payload := bson.Binary{Data: []byte("n,,n=app_rw,r=fyko+d2lbbFgONRv9qkxdawL")}
+	_ = db.RunCommand(ctx, bson.D{{Key: "saslStart", Value: 1}, {Key: "mechanism", Value: "SCRAM-SHA-256"},
+		{Key: "payload", Value: payload}, {Key: "options", Value: bson.D{{Key: "skipEmptyExchange", Value: true}}}}).Err()
+	read("after an unfinished saslStart as app_rw")
+}

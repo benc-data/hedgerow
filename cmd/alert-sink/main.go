@@ -18,7 +18,9 @@ type received struct {
 }
 
 func main() {
-	addr := flag.String("listen", ":8080", "listen address")
+	// Demo receiver: it logs whole alert bodies, so it listens on loopback
+	// unless told otherwise.
+	addr := flag.String("listen", "127.0.0.1:8080", "listen address")
 	flag.Parse()
 
 	var mu sync.Mutex

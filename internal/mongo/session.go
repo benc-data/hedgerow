@@ -45,6 +45,12 @@ type session struct {
 	pending map[int32]*reqCtx
 	cursors map[int64]*collInfo
 	nextID  atomic.Int32
+
+	// Caller identity. A user named by the client (SCRAM n=) is only a
+	// candidate until the server answers its SASL conversation with ok:1 and
+	// done:true; until then the session has the "*" caller's view.
+	authCandidate string // guarded by mu
+	authUser      string // guarded by mu
 }
 
 func newSession(srv *Server, c net.Conn) *session {
@@ -108,7 +114,7 @@ func (s *session) run() {
 func (s *session) writeClient(h header, body []byte) error {
 	s.cwMu.Lock()
 	defer s.cwMu.Unlock()
-	return writeMessage(s.client, h, body)
+	return writeMessage(s.guard.Writer(s.client), h, body)
 }
 
 // replyError answers a request with {ok: 0, errmsg, code: 2, codeName: BadValue}.
@@ -233,14 +239,11 @@ func (s *session) handshake(doc *bson.D) bool {
 		case "compression":
 			changed = true
 			continue
-		case "saslSupportedMechs":
-			if u, ok := e.Value.(string); ok {
-				_, user, _ := strings.Cut(u, ".")
-				s.setUser(user)
-			}
 		case "speculativeAuthenticate":
+			// saslSupportedMechs is not used for identity: it is a client
+			// claim the server never verifies.
 			if d, ok := e.Value.(bson.D); ok {
-				s.captureSASL(d)
+				s.setCandidate(scramUser(d))
 			}
 		}
 		out = append(out, e)
@@ -249,8 +252,8 @@ func (s *session) handshake(doc *bson.D) bool {
 	return changed
 }
 
-// captureSASL reads n=<user> from a SCRAM client-first message.
-func (s *session) captureSASL(d bson.D) {
+// scramUser reads n=<user> from a SCRAM client-first message, or "".
+func scramUser(d bson.D) string {
 	for _, e := range d {
 		if e.Key != "payload" {
 			continue
@@ -268,18 +271,75 @@ func (s *session) captureSASL(d bson.D) {
 			if j := strings.IndexByte(rest, ','); j >= 0 {
 				rest = rest[:j]
 			}
-			rest = strings.ReplaceAll(strings.ReplaceAll(rest, "=2C", ","), "=3D", "=")
-			s.setUser(rest)
+			return strings.ReplaceAll(strings.ReplaceAll(rest, "=2C", ","), "=3D", "=")
 		}
 	}
+	return ""
 }
 
-func (s *session) setUser(u string) {
-	if u == "" || u == s.ps.User {
+func (s *session) setCandidate(u string) {
+	s.mu.Lock()
+	s.authCandidate = u
+	s.mu.Unlock()
+}
+
+// authReply handles the server's answer to a step of an authentication
+// conversation. It reports whether the connection must be closed.
+func (s *session) authReply(doc bson.D) bool {
+	ok := okValue(doc)
+	done, _ := lookup(doc, "done")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ok {
+		s.authCandidate = ""
+		return false
+	}
+	if d, isBool := done.(bool); !isBool || !d {
+		return false
+	}
+	u := s.authCandidate
+	s.authCandidate = ""
+	switch {
+	case u == "":
+		return false
+	case s.authUser == "":
+		s.authUser = u
+		s.ps.SetUser(u)
+		s.log = s.log.With("user", u)
+		return false
+	case s.authUser != u:
+		// Older servers let one connection hold several users' rights.
+		// Neither user's view is safe for the union, so close.
+		s.log.Warn("second authentication as a different user; closing connection")
+		return true
+	}
+	return false
+}
+
+// logoutReply resets the caller after a successful logout.
+func (s *session) logoutReply(doc bson.D) {
+	if !okValue(doc) {
 		return
 	}
-	s.ps.User = u
-	s.log = s.log.With("user", u)
+	s.mu.Lock()
+	s.authUser, s.authCandidate = "", ""
+	s.mu.Unlock()
+	s.ps.SetUser("")
+}
+
+func okValue(doc bson.D) bool {
+	v, _ := lookup(doc, "ok")
+	switch n := v.(type) {
+	case float64:
+		return n == 1
+	case int32:
+		return n == 1
+	case int64:
+		return n == 1
+	case bool:
+		return n
+	}
+	return false
 }
 
 func lookup(d bson.D, key string) (any, bool) {
@@ -352,7 +412,11 @@ func (s *session) handleMsg(h header, body []byte) ([]byte, bool, error) {
 		}
 		return s.reencode(m, cmd)
 	case "saslstart":
-		s.captureSASL(cmd)
+		s.setCandidate(scramUser(cmd))
+		s.register(h.requestID, &reqCtx{cmd: lname})
+		return body, true, nil
+	case "saslcontinue", "logout":
+		s.register(h.requestID, &reqCtx{cmd: lname})
 		return body, true, nil
 	}
 
@@ -650,7 +714,7 @@ func (s *session) serverLoop() error {
 			return err
 		}
 		if closeConn {
-			return errors.New("connection closed after canary read")
+			return errors.New("connection closed by the proxy (canary read or a second authentication)")
 		}
 		if out == nil {
 			continue
@@ -672,13 +736,20 @@ func (s *session) processReply(rc *reqCtx, h header, body []byte) ([]byte, bool,
 		s.register(h.requestID, rc)
 	}
 	switch rc.cmd {
-	case "find", "getmore", "findandmodify":
+	case "find", "getmore", "findandmodify", "saslstart", "saslcontinue", "logout":
 	default:
 		return body, false, nil
 	}
 	var doc bson.D
 	if err := bson.Unmarshal(m.body, &doc); err != nil {
 		return nil, false, err
+	}
+	switch rc.cmd {
+	case "saslstart", "saslcontinue":
+		return body, s.authReply(doc), nil
+	case "logout":
+		s.logoutReply(doc)
+		return body, false, nil
 	}
 	st := s.ps.Begin(rc.fingerprint)
 	defer st.Finish()

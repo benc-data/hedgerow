@@ -21,6 +21,15 @@ jobs:
       - name: Fuzz envelope parser (60s)
         run: go test ./internal/crypto -run '^$' -fuzz FuzzParseEnvelope -fuzztime 60s
 
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-input: stable
+          go-package: ./...
+
   integration:
     runs-on: ubuntu-latest
     needs: test

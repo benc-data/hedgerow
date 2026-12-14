@@ -4,159 +4,159 @@
   "expect": "same",
   "ok": true,
   "note": "17 rows identical",
-  "direct_ms": 0.9380900000337533,
-  "proxy_ms": 1.1184650000473084
+  "direct_ms": 1.1316830000396294,
+  "proxy_ms": 1.2703469999451045
  },
  {
   "name": "age_bands",
   "expect": "same",
   "ok": true,
   "note": "22 rows identical",
-  "direct_ms": 1.0342790000095192,
-  "proxy_ms": 1.3265540000020337
+  "direct_ms": 1.1950989999149897,
+  "proxy_ms": 1.4806760000283248
  },
  {
   "name": "top_conditions",
   "expect": "same",
   "ok": true,
   "note": "15 rows identical",
-  "direct_ms": 7.076082000025963,
-  "proxy_ms": 7.228699999984656
+  "direct_ms": 7.446626999808359,
+  "proxy_ms": 7.815327999878718
  },
  {
   "name": "encounters_by_class_year",
   "expect": "same",
   "ok": true,
   "note": "66 rows identical",
-  "direct_ms": 11.690224000005855,
-  "proxy_ms": 12.073603999965599
+  "direct_ms": 12.502181999934692,
+  "proxy_ms": 13.22062500003085
  },
  {
   "name": "monthly_cost_windows",
   "expect": "same",
   "ok": true,
   "note": "28 rows identical",
-  "direct_ms": 6.554671000003509,
-  "proxy_ms": 6.2084240000217505
+  "direct_ms": 7.114551000086067,
+  "proxy_ms": 7.06134399979419
  },
  {
   "name": "readmissions_30d",
   "expect": "same",
   "ok": true,
   "note": "1 rows identical",
-  "direct_ms": 5.616646000021319,
-  "proxy_ms": 6.153432999951747
+  "direct_ms": 6.136698000091201,
+  "proxy_ms": 6.722560000071098
  },
  {
   "name": "diabetes_hba1c_bands",
   "expect": "same",
   "ok": true,
   "note": "2 rows identical",
-  "direct_ms": 16.282015999991017,
-  "proxy_ms": 17.038978000016414
+  "direct_ms": 18.344845000001442,
+  "proxy_ms": 18.92120800016528
  },
  {
   "name": "med_spend_by_payer",
   "expect": "same",
   "ok": true,
   "note": "10 rows identical",
-  "direct_ms": 10.451946999978645,
-  "proxy_ms": 11.04549799998722
+  "direct_ms": 10.820885999919483,
+  "proxy_ms": 11.694491000071139
  },
  {
   "name": "provider_utilization",
   "expect": "same",
   "ok": true,
   "note": "15 rows identical",
-  "direct_ms": 36.2408639999785,
-  "proxy_ms": 37.52579000001788
+  "direct_ms": 42.09986199998639,
+  "proxy_ms": 41.884993000167015
  },
  {
   "name": "county_chronic_rates",
   "expect": "same",
   "ok": true,
   "note": "14 rows identical",
-  "direct_ms": 6.614516000013282,
-  "proxy_ms": 6.811434999974608
+  "direct_ms": 6.940888999906747,
+  "proxy_ms": 7.362462999935815
  },
  {
   "name": "bmi_percentiles",
   "expect": "same",
   "ok": true,
   "note": "1 rows identical",
-  "direct_ms": 21.432278000020233,
-  "proxy_ms": 24.021437999977024
+  "direct_ms": 22.969702000182224,
+  "proxy_ms": 26.100464999899486
  },
  {
   "name": "top_cost_patients",
   "expect": "same",
   "ok": true,
   "note": "20 rows identical",
-  "direct_ms": 13.56552400000055,
-  "proxy_ms": 15.501413999970737
+  "direct_ms": 14.40026599993871,
+  "proxy_ms": 15.59165599996959
  },
  {
   "name": "temp_mart_unprotected",
   "expect": "same",
   "ok": true,
   "note": "108 rows identical",
-  "direct_ms": 37.84914599998501,
-  "proxy_ms": 35.38931899998943
+  "direct_ms": 36.91156100012449,
+  "proxy_ms": 38.2637820000582
  },
  {
   "name": "diabetic_cohort_list",
   "expect": "masked",
   "ok": true,
   "note": "339 rows; protected columns masked/ciphertext",
-  "direct_ms": 6.203405000007933,
-  "proxy_ms": 7.06517700001541
+  "direct_ms": 6.494065999959275,
+  "proxy_ms": 7.603331999916918
  },
  {
   "name": "select_star_sample",
   "expect": "masked",
   "ok": true,
   "note": "50 rows; protected columns masked/ciphertext",
-  "direct_ms": 1.1271230000033938,
-  "proxy_ms": 1.566926999998941
+  "direct_ms": 1.3830519999373792,
+  "proxy_ms": 1.6950039998846478
  },
  {
   "name": "lookup_by_ssn_literal",
   "expect": "masked",
   "ok": true,
   "note": "1 rows; protected columns masked/ciphertext",
-  "direct_ms": 0.6610199999954602,
-  "proxy_ms": 0.7185740000181795
+  "direct_ms": 0.7173179999426793,
+  "proxy_ms": 0.8036899998842273
  },
  {
   "name": "lookup_by_ssn_param",
   "expect": "masked",
   "ok": true,
   "note": "1 rows; protected columns masked/ciphertext",
-  "direct_ms": 0.7358700000281715,
-  "proxy_ms": 0.7439969999722962
+  "direct_ms": 0.7020680000096036,
+  "proxy_ms": 0.8506890001171996
  },
  {
   "name": "lookup_by_last_name_any_case",
   "expect": "masked",
   "ok": true,
   "note": "6 rows; protected columns masked/ciphertext",
-  "direct_ms": 0.7609170000364429,
-  "proxy_ms": 0.8369749999701526
+  "direct_ms": 0.8304400000724854,
+  "proxy_ms": 0.9715199998936441
  },
  {
   "name": "ssn_in_list",
   "expect": "masked",
   "ok": true,
   "note": "2 rows; protected columns masked/ciphertext",
-  "direct_ms": 0.7715030000099432,
-  "proxy_ms": 0.7857980000380849
+  "direct_ms": 0.8137739998801408,
+  "proxy_ms": 0.8911049999369425
  },
  {
   "name": "count_distinct_last",
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in a function argument",
-  "direct_ms": 1.277404999996179,
+  "direct_ms": 1.350261999959912,
   "proxy_ms": null
  },
  {
@@ -164,7 +164,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in GROUP BY",
-  "direct_ms": 0.9232859999883658,
+  "direct_ms": 0.9753540000474459,
   "proxy_ms": null
  },
  {
@@ -172,7 +172,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in ORDER BY",
-  "direct_ms": 0.8604810000178986,
+  "direct_ms": 1.1480170001050283,
   "proxy_ms": null
  },
  {
@@ -180,7 +180,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: LIKE is not supported on protected column public.patients.last",
-  "direct_ms": 0.5305329999600872,
+  "direct_ms": 0.5667789998824446,
   "proxy_ms": null
  },
  {
@@ -188,7 +188,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in a function argument",
-  "direct_ms": 0.7460389999778272,
+  "direct_ms": 0.8887300000424148,
   "proxy_ms": null
  },
  {
@@ -196,7 +196,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: protected column public.patients.ssn cannot be used in a function argument",
-  "direct_ms": 0.6944030000113344,
+  "direct_ms": 0.6530269999984739,
   "proxy_ms": null
  },
  {
@@ -204,7 +204,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: protected column public.patients.last cannot be used in a join condition",
-  "direct_ms": 1.2694459999806895,
+  "direct_ms": 1.409093999882316,
   "proxy_ms": null
  },
  {
@@ -212,7 +212,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: CREATE TABLE AS is not supported on protected table public.patients",
-  "direct_ms": 2.0309039999801826,
+  "direct_ms": 1.8290010000328039,
   "proxy_ms": null
  },
  {
@@ -220,7 +220,7 @@
   "expect": "refused",
   "ok": true,
   "note": "refused (0A000): hedgerow: COPY is not supported on protected table public.patients",
-  "direct_ms": 1.5958089999799085,
+  "direct_ms": 1.6650879999815515,
   "proxy_ms": null
  },
  {
@@ -228,15 +228,15 @@
   "expect": "observe",
   "ok": true,
   "note": "identical to direct",
-  "direct_ms": 37.49058800002558,
-  "proxy_ms": 30.773154000030445
+  "direct_ms": 38.0251210001461,
+  "proxy_ms": 33.57946899996023
  },
  {
   "name": "duckdb: patients by gender (protected table, plain column)",
   "expect": "observe",
   "ok": true,
   "note": "proxy: Failed to prepare COPY: ERROR:  hedgerow: COPY is not supported on protected table public.patients",
-  "direct_ms": 1.8216799999777322,
+  "direct_ms": 2.1733279997988575,
   "proxy_ms": null
  },
  {
@@ -244,7 +244,7 @@
   "expect": "observe",
   "ok": true,
   "note": "proxy: Failed to prepare COPY: ERROR:  hedgerow: COPY is not supported on protected table public.patients",
-  "direct_ms": 1.8707319999862193,
+  "direct_ms": 2.5383189999956812,
   "proxy_ms": null
  },
  {
@@ -252,7 +252,7 @@
   "expect": "observe",
   "ok": true,
   "note": "identical to direct",
-  "direct_ms": 7.4698029999922255,
-  "proxy_ms": 7.796081000037702
+  "direct_ms": 7.760286999882737,
+  "proxy_ms": 8.734099999855971
  }
 ]

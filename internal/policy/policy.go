@@ -101,7 +101,27 @@ type AWSKMS struct {
 // Alerts configures alert delivery.
 type Alerts struct {
 	WebhookURL string `yaml:"webhook_url"`
-	OnCanary   string `yaml:"on_canary"`
+	// WebhookURLEnv names an environment variable holding the webhook URL,
+	// for URLs that carry a token (Slack, Teams) and must stay out of the
+	// policy file.
+	WebhookURLEnv string `yaml:"webhook_url_env"`
+	OnCanary      string `yaml:"on_canary"`
+}
+
+// ResolveWebhookURL returns the webhook URL from the policy or from the
+// environment variable it names ("" when neither is set).
+func (a Alerts) ResolveWebhookURL(getenv func(string) string) (string, error) {
+	if a.WebhookURLEnv == "" {
+		return a.WebhookURL, nil
+	}
+	u := getenv(a.WebhookURLEnv)
+	if u == "" {
+		return "", fmt.Errorf("alerts.webhook_url_env: environment variable %s is not set", a.WebhookURLEnv)
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return "", fmt.Errorf("alerts.webhook_url_env: %s must hold an http:// or https:// URL", a.WebhookURLEnv)
+	}
+	return u, nil
 }
 
 // Audit configures the audit log.
@@ -396,6 +416,9 @@ func (p *Policy) validate(v *validator) {
 	}
 	if u := p.Alerts.WebhookURL; u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		v.fail([]string{"alerts", "webhook_url"}, "must be an http:// or https:// URL")
+	}
+	if p.Alerts.WebhookURL != "" && p.Alerts.WebhookURLEnv != "" {
+		v.fail([]string{"alerts", "webhook_url_env"}, "set webhook_url or webhook_url_env, not both")
 	}
 	if !oneOf(p.Alerts.OnCanary, OnCanaryAlert, OnCanaryAlertAndBlock) {
 		v.fail([]string{"alerts", "on_canary"}, "must be alert or alert_and_block, got %q", p.Alerts.OnCanary)

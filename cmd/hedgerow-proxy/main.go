@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -72,8 +73,12 @@ func run(policyPath string, log *slog.Logger) error {
 	}
 
 	var sinks []alert.Sink
-	if pol.Alerts.WebhookURL != "" {
-		sinks = append(sinks, &alert.Webhook{URL: pol.Alerts.WebhookURL})
+	hook, err := pol.Alerts.ResolveWebhookURL(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if hook != "" {
+		sinks = append(sinks, &alert.Webhook{URL: hook})
 	}
 	alerts := alert.NewDispatcher(log, sinks...)
 	defer alerts.Close()
@@ -106,6 +111,7 @@ func run(policyPath string, log *slog.Logger) error {
 			return err
 		}
 		go cat.Refresh(ctx, 5*time.Minute)
+		warnPlaintext(log, "postgres", pol.Postgres.Listen, pol.TLS != nil, pol.Postgres.UpstreamTLS != nil, pol.Postgres.Upstream)
 		ln, err := net.Listen("tcp", pol.Postgres.Listen)
 		if err != nil {
 			return err
@@ -118,6 +124,7 @@ func run(policyPath string, log *slog.Logger) error {
 		go func() { defer wg.Done(); errs <- srv.Serve(ctx, ln) }()
 	}
 	if pol.Mongo != nil {
+		warnPlaintext(log, "mongo", pol.Mongo.Listen, pol.TLS != nil, pol.Mongo.UpstreamTLS != nil, pol.Mongo.Upstream)
 		ln, err := net.Listen("tcp", pol.Mongo.Listen)
 		if err != nil {
 			return err
@@ -182,4 +189,44 @@ func loadWithRetry(ctx context.Context, log *slog.Logger, what string, fn func(c
 func isConnErr(err error) bool {
 	var opErr *net.OpError
 	return errors.As(err, &opErr) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// warnPlaintext warns when a hop that leaves the machine has no TLS:
+// authentication exchanges and field values would cross the network in the clear.
+func warnPlaintext(log *slog.Logger, proto, listen string, clientTLS, upstreamTLS bool, upstream string) {
+	if !clientTLS && !loopbackAddr(listen) {
+		log.Warn("client connections are not encrypted: listen is not loopback and the policy has no tls section", "proxy", proto, "listen", listen)
+	}
+	if !upstreamTLS && !loopbackAddr(upstreamHost(upstream)) {
+		log.Warn("upstream connections are not encrypted: set upstream_tls when the database is on another host", "proxy", proto)
+	}
+}
+
+// loopbackAddr reports whether host[:port] names only the loopback interface.
+// An empty host ("":6432) listens on every interface.
+func loopbackAddr(addr string) bool {
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// upstreamHost returns host:port from an upstream address, which may be a
+// mongodb:// URI.
+func upstreamHost(u string) string {
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+		if at := strings.LastIndex(u, "@"); at >= 0 {
+			u = u[at+1:]
+		}
+		if j := strings.IndexAny(u, "/?,"); j >= 0 {
+			u = u[:j]
+		}
+	}
+	return u
 }

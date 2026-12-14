@@ -222,3 +222,28 @@ func TestBadYAML(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestWebhookURLEnv(t *testing.T) {
+	src := strings.Replace(validPolicy, "webhook_url: http://alert-sink:8080/hook", "webhook_url_env: HOOK", 1)
+	p, err := Parse("p.yaml", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	get := func(k string) string { return env[k] }
+	if _, err := p.Alerts.ResolveWebhookURL(get); err == nil || !strings.Contains(err.Error(), "HOOK is not set") {
+		t.Fatalf("unset variable: %v", err)
+	}
+	env["HOOK"] = "ftp://x"
+	if _, err := p.Alerts.ResolveWebhookURL(get); err == nil {
+		t.Fatal("non-http URL accepted")
+	}
+	env["HOOK"] = "https://hooks.example.com/T0/B0/s3cr3t"
+	if u, err := p.Alerts.ResolveWebhookURL(get); err != nil || u != env["HOOK"] {
+		t.Fatalf("got %q, %v", u, err)
+	}
+	both := strings.Replace(src, "webhook_url_env: HOOK", "webhook_url_env: HOOK\n  webhook_url: https://x.example", 1)
+	if _, err := Parse("p.yaml", []byte(both)); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("both set: %v", err)
+	}
+}

@@ -51,7 +51,7 @@ Severity reflects impact on Hedgerow's purpose:
 - **Clients with DDL rights** can route plaintext into a protected table in ways the proxy cannot see, for example with a trigger function created directly on the server. The README's lock-down step removes those rights from application roles.
 - **Relations created after the last catalog refresh** (every 5 minutes) are not yet known (finding 1). Restart the proxy after DDL that adds views or partitions.
 - **No TLS** on either side yet (Phase 3).
-- **Slow-reading clients.** There are no write deadlines: a client that stops reading holds its own upstream connection until TCP times out. It affects only that connection.
+- **Slow-reading clients.** Fixed after the external review (2026-12-14): each write to a client must complete within `limits.message_timeout`, so a client that stops reading loses its connection (`TestGuardWriteDeadline`).
 
 ## Automated checks
 
@@ -89,3 +89,39 @@ Apple M1). Two targets are new in this phase.
 
 The crasher is kept in `internal/pg/testdata/fuzz/FuzzAnalyze/` and runs with every
 `make test`.
+
+## External audit (2026-12-14)
+
+An outside audit and code review (25 items) arrived with PR #1, which was merged: it moved
+demo and test SSNs to the never-issued 900 area and hardened `.gitignore`/`.dockerignore`.
+Each review item was checked against the code, with a test that failed before the fix where
+one could be written.
+
+| # | Item | Verdict | Outcome |
+| --- | --- | --- | --- |
+| 1 | Fail-open if the parser diverges | Partly right | Statement types the walker did not model were forwarded. Now default deny: an unmodelled statement naming a protected table is refused (`TestAnalyzeDefaultDeny`, `TestPGDefaultDeny`), with an allowlist for locks, indexes, grants, `TRUNCATE`, `DROP` and maintenance. `ALTER TABLE` and renames that touch protected columns are refused. |
+| 2 | MongoDB caller identity from unauthenticated fields | **Confirmed, high** | A client authenticated as `analytics` could claim `app_rw` in `hello.saslSupportedMechs` (or an unfinished `saslStart`) and read plaintext. Identity is now taken only from a SCRAM conversation the server reports as done, and a second login as a different user closes the connection (`TestMongoCallerSpoofing`, `TestAuthConversation`). |
+| 3 | CTE / subquery / `UNION ALL` results skip decryption | Partly right | CTEs, subqueries, `LATERAL` and aliases were decrypted. `UNION ALL` and whole-row references (`SELECT u FROM users u`, `to_json(u)`) returned envelopes to plaintext callers, skipping canary alerts, the limit and audit. Both are now refused (`TestPGDerivedResults`). |
+| 4, 22 | TLS off by default; lock-down omits TLS | Right | README lock-down now requires TLS beyond localhost. The proxy warns at startup when a listener or upstream leaves the machine without TLS. |
+| 5 | Observe mode stores plaintext | Right (by design, SPEC.md) | The startup warning already existed. README now says so prominently. |
+| 6 | Webhook URL with token in the policy file | Right | New optional `alerts.webhook_url_env` (additive; `webhook_url` unchanged). |
+| 7 | Webhook follows redirects; body not drained | Right | Redirects are not followed; up to 64 KiB of the body is drained (`TestWebhookDoesNotFollowRedirects`). |
+| 8 | Rate limit does not abort the transaction | Right | Documented in limitations. |
+| 9 | `SET ROLE` ignored | Right, fails safe | The proxy view stays that of the login user, so a role switch never widens it. Documented in the threat model. |
+| 10 | Catalog refresh every 5 minutes | Right (already documented) | README lock-down now covers DDL rights and refresh timing. |
+| 11 | Prefilter is substring based | Partly right | A miss needs an object created outside the proxy since the last refresh. Documented. |
+| 12 | Unbounded limiter map; cache size | Half wrong | The limiter is keyed by policy rule name, so it is bounded. The analysis cache now skips statements over 64 KiB (`TestAnalyzeCacheSkipsLargeStatements`). |
+| 13 | Catalog rows not closed | Right | `defer rows.Close()`. |
+| 14 | No write deadlines | Right | Client writes are bounded by `limits.message_timeout` (`TestGuardWriteDeadline`). |
+| 15 | testcontainers in the main module | Cosmetic | Not in any built binary; no change. |
+| 16 | Webhook may target link-local addresses | Not a vulnerability | The URL is operator configuration, not client input. |
+| 17 | No copyright line | Right | `NOTICE` added; the license text is unchanged. |
+| 18 | `cmd/*` untested | Partly | The new address helpers have tests; `run()` exits the process on any listener error. |
+| 19 | Demo alert sink binds all interfaces | Right | Defaults to `127.0.0.1:8080`; compose passes `0.0.0.0` inside the container. |
+| 20 | Demo app has no auth | Right (demo only) | README says not to expose it. |
+| 21 | `GenerateLocal` leaves the key in memory | Right (minor) | Buffers are cleared after writing. |
+| 23 | No `govulncheck` in CI | Right | CI job added. |
+| 24 | Old protobuf | Right | Updated to v1.36.12; parser tests pass. |
+| 25 | `alert_and_block` retry storms | Right (documented) | Limitations now say to expect an alert burst. |
+
+A code of conduct was added (item 22).

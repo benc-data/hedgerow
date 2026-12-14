@@ -83,6 +83,12 @@ type cacheEntry struct {
 	a   *Analysis
 }
 
+// maxCachedSQL bounds the size of a cached statement. Each entry holds the
+// SQL two or three times, so without it 10,000 entries of near-limit
+// messages (64 MiB) would be unbounded; large statements are rarely
+// repeated anyway (bulk inserts).
+const maxCachedSQL = 64 << 10
+
 // NewAnalyzer builds an analyzer with an LRU cache of 10,000 statements.
 func NewAnalyzer(pol *policy.Policy, keys *crypto.Keyring, columns ColumnLister) *Analyzer {
 	a := &Analyzer{pol: pol, keys: keys, columns: columns, cache: map[string]*list.Element{}, lru: list.New(), limit: 10000}
@@ -119,7 +125,7 @@ func (a *Analyzer) Analyze(sql string, declared int) *Analysis {
 	a.mu.Unlock()
 
 	an := a.analyze(sql, declared)
-	if an.Cacheable {
+	if an.Cacheable && len(sql) <= maxCachedSQL {
 		a.mu.Lock()
 		if _, ok := a.cache[key]; !ok {
 			a.cache[key] = a.lru.PushFront(&cacheEntry{key: key, a: an})
@@ -398,8 +404,103 @@ func (w *walker) stmt(parent *scope, n *pg_query.Node) []outCol {
 			w.touches = true
 			w.fail("%s bodies that run dynamic SQL (EXECUTE) are not supported through the proxy; create them directly on the database", stmtName(n))
 		}
+	case *pg_query.Node_AlterTableStmt:
+		w.alterTable(x.AlterTableStmt)
+	case *pg_query.Node_RenameStmt:
+		w.rename(x.RenameStmt)
+	default:
+		// Default deny: a statement type the walker does not understand
+		// must not touch a protected table (CREATE TRIGGER, ALTER TABLE
+		// ... SET SCHEMA, CREATE POLICY, ...), unless it is known to be
+		// unable to move a value into or out of a protected column.
+		if !safeStmt(n) && w.touchesProtected(n) {
+			w.fail("%s is not supported on protected table %s through the proxy", stmtKind(n), w.firstProtected(n))
+		}
 	}
 	return nil
+}
+
+// safeStmt lists statement types that may name a protected table: they
+// neither read nor write column values (locks, indexes on ciphertext,
+// grants, maintenance, dropping or emptying the table).
+func safeStmt(n *pg_query.Node) bool {
+	switch n.Node.(type) {
+	case *pg_query.Node_TransactionStmt, *pg_query.Node_VariableSetStmt, *pg_query.Node_VariableShowStmt,
+		*pg_query.Node_IndexStmt, *pg_query.Node_VacuumStmt, *pg_query.Node_TruncateStmt,
+		*pg_query.Node_LockStmt, *pg_query.Node_GrantStmt, *pg_query.Node_CommentStmt,
+		*pg_query.Node_DropStmt, *pg_query.Node_ClusterStmt, *pg_query.Node_ReindexStmt,
+		*pg_query.Node_FetchStmt, *pg_query.Node_ClosePortalStmt, *pg_query.Node_DiscardStmt,
+		*pg_query.Node_NotifyStmt, *pg_query.Node_ListenStmt, *pg_query.Node_UnlistenStmt:
+		return true
+	}
+	return false
+}
+
+// stmtKind names a statement type for an error message: "CreateTrigStmt".
+func stmtKind(n *pg_query.Node) string {
+	if name := stmtName(n); name != "statement" {
+		return name
+	}
+	k := fmt.Sprintf("%T", n.Node)
+	return strings.TrimPrefix(k, "*pg_query.Node_")
+}
+
+// alterTable allows ALTER TABLE on a protected table unless a subcommand
+// names a protected column (SET DEFAULT would store plaintext; TYPE, SET
+// EXPRESSION and the like rewrite stored values) or moves the table out of
+// the policy's reach (SET SCHEMA is a separate statement, see default).
+func (w *walker) alterTable(at *pg_query.AlterTableStmt) {
+	if at.Relation == nil {
+		return
+	}
+	ns, t, other := w.lookupTable(at.Relation.Schemaname, at.Relation.Relname)
+	if other != "" {
+		w.touches = true
+		w.fail("ALTER TABLE on %s is ambiguous with protected table %s; schema-qualify it", at.Relation.Relname, other)
+		return
+	}
+	if t == nil {
+		return
+	}
+	w.touches = true
+	for _, c := range at.Cmds {
+		cmd := c.GetAlterTableCmd()
+		if cmd == nil {
+			continue
+		}
+		if _, ok := t.Columns[cmd.Name]; ok && cmd.Name != "" {
+			w.fail("ALTER TABLE cannot change protected column %s.%s through the proxy; use hedgerow prepare/rollback or a direct connection", ns, cmd.Name)
+			return
+		}
+		if cmd.Subtype == pg_query.AlterTableType_AT_AddInherit || cmd.Subtype == pg_query.AlterTableType_AT_DropInherit ||
+			cmd.Subtype == pg_query.AlterTableType_AT_AddOf {
+			w.fail("ALTER TABLE ... INHERIT/OF is not supported on protected table %s", ns)
+			return
+		}
+	}
+}
+
+// rename refuses renaming a protected table or one of its protected
+// columns: the policy names them, so the renamed object would be
+// unprotected from then on.
+func (w *walker) rename(r *pg_query.RenameStmt) {
+	if r.Relation == nil {
+		return
+	}
+	ns, t, other := w.lookupTable(r.Relation.Schemaname, r.Relation.Relname)
+	if other != "" {
+		ns, t = other, &policy.Table{}
+	}
+	if t == nil {
+		return
+	}
+	w.touches = true
+	if r.RenameType == pg_query.ObjectType_OBJECT_COLUMN {
+		if _, ok := t.Columns[r.Subname]; !ok && other == "" {
+			return
+		}
+	}
+	w.fail("renaming protected table %s or its protected columns is not supported through the proxy", ns)
 }
 
 func stmtName(n *pg_query.Node) string {
@@ -587,11 +688,17 @@ func (w *walker) selectStmt(parent *scope, s *pg_query.SelectStmt) []outCol {
 	if s.Op != pg_query.SetOperation_SETOP_NONE {
 		l := w.selectStmt(sc, s.Larg)
 		r := w.selectStmt(sc, s.Rarg)
-		if !s.All || s.Op != pg_query.SetOperation_SETOP_UNION {
-			for i := range l {
-				if l[i].prot || (i < len(r) && r[i].prot) {
-					w.fail("UNION, INTERSECT and EXCEPT without ALL are not supported on protected column %s", firstRef(l[i], r, i))
-				}
+		// PostgreSQL reports no source column for set-operation output, so
+		// the proxy could not decrypt (or alert on, rate-limit and audit)
+		// protected values there; UNION ALL could also mix columns.
+		for i := range l {
+			if l[i].prot || (i < len(r) && r[i].prot) {
+				w.fail("UNION, INTERSECT and EXCEPT are not supported on protected column %s", firstRef(l[i], r, i))
+			}
+		}
+		for i := len(l); i < len(r); i++ {
+			if r[i].prot {
+				w.fail("UNION, INTERSECT and EXCEPT are not supported on protected column %s", r[i].ref.Key())
 			}
 		}
 		w.orderAndLimit(sc, s, l)
@@ -700,6 +807,9 @@ func (w *walker) targetList(sc *scope, items []*pg_query.Node) []outCol {
 				continue
 			}
 			ref, k := w.resolve(sc, cr)
+			if k == refNone {
+				w.wholeRow(sc, cr, "a select list")
+			}
 			name := rt.Name
 			if name == "" {
 				name = strVal(cr.Fields[len(cr.Fields)-1])
@@ -761,6 +871,48 @@ func findRel(sc *scope, qual []*pg_query.Node) *rel {
 	return nil
 }
 
+// wholeRow refuses a reference to a whole row (SELECT u FROM users u,
+// to_json(u)) of a relation with protected columns: the row value carries
+// envelopes and blind indexes that the proxy cannot decrypt inside it.
+func (w *walker) wholeRow(sc *scope, cr *pg_query.ColumnRef, ctx string) {
+	if len(cr.Fields) == 0 || len(cr.Fields) > 2 || isStar(cr) {
+		return
+	}
+	r := findRel(sc, cr.Fields)
+	if r == nil || (r.table == nil && len(r.derived) == 0) {
+		return
+	}
+	if len(cr.Fields) == 1 && w.isColumnInScope(sc, strVal(cr.Fields[0])) {
+		return // PostgreSQL resolves a bare name as a column first
+	}
+	name := r.ns
+	if name == "" {
+		name = r.name
+	}
+	w.fail("a whole-row reference to %s, which has protected columns, cannot be used in %s", name, ctx)
+}
+
+// isColumnInScope reports whether a visible base table has a column called
+// col, according to the catalog.
+func (w *walker) isColumnInScope(sc *scope, col string) bool {
+	if w.columns == nil {
+		return false
+	}
+	for s := sc; s != nil; s = s.parent {
+		for _, r := range s.rels {
+			if r.ns == "" {
+				continue
+			}
+			for _, c := range w.columns(r.ns) {
+				if c == col {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // resolve finds what a column reference points at. Unqualified names are
 // treated as protected if any visible protected relation has that column.
 func (w *walker) resolve(sc *scope, cr *pg_query.ColumnRef) (policy.FieldRef, refKind) {
@@ -800,6 +952,8 @@ func (w *walker) expr(sc *scope, n *pg_query.Node, where bool, ctx string) {
 		}
 		if ref, k := w.resolve(sc, x.ColumnRef); k != refNone {
 			w.fail("protected column %s cannot be used in %s", ref.Key(), ctx)
+		} else {
+			w.wholeRow(sc, x.ColumnRef, ctx)
 		}
 	case *pg_query.Node_ParamRef:
 		w.useParam(x.ParamRef, ParamPass, policy.FieldRef{})
