@@ -966,7 +966,16 @@ func (w *walker) bidxValue(n *pg_query.Node, ref policy.FieldRef) *pg_query.Node
 
 func isDefault(n *pg_query.Node) bool { return n.GetSetToDefault() != nil }
 
+// maxParams is PostgreSQL's limit on bind parameters per statement.
+const maxParams = 65535
+
 func (w *walker) useParam(p *pg_query.ParamRef, kind ParamKind, ref policy.FieldRef) {
+	if p.Number < 1 || p.Number > maxParams {
+		// PostgreSQL rejects these too; refuse before they index or size
+		// the parameter plan.
+		w.fail("parameter $%d is out of range", p.Number)
+		return
+	}
 	if p.Number > w.maxParam {
 		w.maxParam = p.Number
 	}

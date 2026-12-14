@@ -218,6 +218,11 @@ func TestAnalyzeRejects(t *testing.T) {
 	a, _, _ := newTestAnalyzer(t)
 	cases := []struct{ sql, want string }{
 		{"SELECT id FROM users WHERE email LIKE 'a%'", "LIKE is not supported on protected column public.users.email"},
+		// Found by FuzzAnalyze: $0 indexed the parameter plan at -1, and a huge
+		// number would size it.
+		{"UPDATE users SET email = 'x'WHERE email IN ('a', $0)", "parameter $0 is out of range"},
+		{"SELECT id FROM users WHERE email = $2000000000", "parameter $2000000000 is out of range"},
+		{"SELECT id FROM users WHERE plan = $65536", "out of range"},
 		{"SELECT id FROM users WHERE email ILIKE 'a%'", "LIKE"},
 		{"SELECT id FROM users WHERE email > 'a'", "operator > is not supported on protected column public.users.email"},
 		{"SELECT id FROM users WHERE email BETWEEN 'a' AND 'b'", "BETWEEN"},
