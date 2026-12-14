@@ -1,10 +1,11 @@
 # Policy reference
 
 The policy is one YAML file, read by both `hedgerow-proxy -policy <file>` and the
-`hedgerow` CLI (`--policy`, or the `HEDGEROW_POLICY` environment variable). Unknown keys are
+`hedgerow` CLI (`--policy`, or the `HEDGEROW_POLICY` environment variable). Both default to
+`hedgerow.yaml` in the current directory. Unknown keys are
 errors, and every validation error names the file, line and key.
 
-`hedgerow scan` writes a starting point (`policy.draft.yaml`) in observe mode.
+`hedgerow scan` writes a starting point (`hedgerow.draft.yaml`) in observe mode.
 
 ```yaml
 version: 1                 # required; must be 1

@@ -14,6 +14,13 @@ const (
 	CLI   = Name
 )
 
+// PolicyFile is the default policy file name, and DraftPolicyFile the
+// default output of scan.
+const (
+	PolicyFile      = Name + ".yaml"
+	DraftPolicyFile = Name + ".draft.yaml"
+)
+
 // Prefix starts every error message the proxy itself produces.
 const Prefix = Name + ": "
 

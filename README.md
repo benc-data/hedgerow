@@ -81,10 +81,10 @@ Back the key up somewhere safe. **If you lose it, the encrypted data is gone.**
 ```sh
 export HEDGEROW_PG_DSN='postgres://admin:...@db:5432/app'      # direct, not via the proxy
 export HEDGEROW_MONGO_URI='mongodb://admin:...@mongo:27017/?authSource=admin'
-hedgerow scan --sample 1000 --out policy.yaml
+hedgerow scan --sample 1000 --out hedgerow.yaml
 ```
 
-Review `policy.yaml`. `scan` flags likely emails, SSNs, phone numbers, card numbers and
+Review `hedgerow.yaml`. `scan` flags likely emails, SSNs, phone numbers, card numbers and
 names from samples. Add `callers` rules for each database user. See
 [docs/policy-reference.md](docs/policy-reference.md).
 
@@ -98,7 +98,7 @@ hedgerow prepare        # adds <field>__bidx and its index; moves unique constra
 
 ```sh
 export HEDGEROW_PG_CATALOG_DSN='postgres://catalog_reader:...@db:5432/app'
-hedgerow-proxy -policy policy.yaml
+hedgerow-proxy -policy hedgerow.yaml
 ```
 
 Change your apps' connection strings to the proxy (port 6432 for PostgreSQL, 27018 for

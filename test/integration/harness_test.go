@@ -373,9 +373,9 @@ func startProxy(t *testing.T, db *pgDB, o proxyOpts) *proxy {
 	if o.policyEdit != nil {
 		src = o.policyEdit(src)
 	}
-	p.policyPath = filepath.Join(dir, "policy.yaml")
+	p.policyPath = filepath.Join(dir, "hedgerow.yaml")
 	_ = os.WriteFile(p.policyPath, []byte(src), 0o600)
-	pol, err := policy.Parse("policy.yaml", []byte(src))
+	pol, err := policy.Parse("hedgerow.yaml", []byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func parseTestPolicy(t *testing.T) *policy.Policy {
 	} {
 		src = strings.ReplaceAll(src, k, v)
 	}
-	p, err := policy.Parse("policy.yaml", []byte(src))
+	p, err := policy.Parse("hedgerow.yaml", []byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}

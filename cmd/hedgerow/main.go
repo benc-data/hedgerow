@@ -58,7 +58,7 @@ func newRoot() *cobra.Command {
 		SilenceErrors: true,
 	}
 	pf := root.PersistentFlags()
-	pf.StringVar(&g.policyPath, "policy", envOr(brand.Env("POLICY"), "policy.yaml"), "policy file (env "+brand.Env("POLICY")+")")
+	pf.StringVar(&g.policyPath, "policy", envOr(brand.Env("POLICY"), brand.PolicyFile), "policy file (env "+brand.Env("POLICY")+")")
 	pf.StringVar(&g.pgDSN, "pg-dsn", os.Getenv(brand.Env("PG_DSN")), "PostgreSQL DSN with DDL rights (env "+brand.Env("PG_DSN")+")")
 	pf.StringVar(&g.mongoURI, "mongo-uri", os.Getenv(brand.Env("MONGO_URI")), "MongoDB URI (env "+brand.Env("MONGO_URI")+")")
 
@@ -346,7 +346,7 @@ func scanCmd(g *globals) *cobra.Command {
 		},
 	}
 	c.Flags().IntVar(&sample, "sample", 1000, "rows or documents to sample per table or collection")
-	c.Flags().StringVar(&out, "out", "policy.draft.yaml", "where to write the draft policy")
+	c.Flags().StringVar(&out, "out", brand.DraftPolicyFile, "where to write the draft policy")
 	c.Flags().StringVar(&pgUpstream, "pg-upstream", "", "host:port the proxy should use for PostgreSQL")
 	c.Flags().StringVar(&mongoUpstream, "mongo-upstream", "", "host:port the proxy should use for MongoDB")
 	c.Flags().BoolVar(&force, "force", false, "overwrite the output file")

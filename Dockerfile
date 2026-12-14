@@ -17,4 +17,4 @@ COPY --from=build /out/ /usr/local/bin/
 USER hedgerow
 WORKDIR /var/lib/hedgerow
 ENTRYPOINT ["hedgerow-proxy"]
-CMD ["-policy", "/etc/hedgerow/policy.yaml"]
+CMD ["-policy", "/etc/hedgerow/hedgerow.yaml"]

@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/benc-data/hedgerow/internal/brand"
 )
 
 // Files are PEM files written by Write.
@@ -31,7 +33,7 @@ func Write(dir string, hosts ...string) (Files, error) {
 	now := time.Now()
 	caTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "hedgerow test CA"},
+		Subject:               pkix.Name{CommonName: brand.Name + " test CA"},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(24 * time.Hour),
 		IsCA:                  true,

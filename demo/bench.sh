@@ -47,7 +47,7 @@ fi
 
 if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi
 dc() { $DC -f deploy/docker-compose.yml "$@"; }
-export HEDGEROW_POLICY_FILE=./policy.bench.yaml
+export HEDGEROW_POLICY_FILE=./hedgerow.bench.yaml
 trap 'rm -rf "$TMP"; [ "${KEEP:-0}" = 1 ] || dc --profile proxy --profile tools down -v >/dev/null 2>&1' EXIT
 echo "starting the stack (bench policy: no decrypt limit)"
 dc --profile proxy --profile tools down -v >/dev/null 2>&1 || true

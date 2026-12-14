@@ -28,7 +28,7 @@ import (
 )
 
 func main() {
-	policyPath := flag.String("policy", "policy.yaml", "path to the policy file")
+	policyPath := flag.String("policy", brand.PolicyFile, "path to the policy file")
 	logLevel := flag.String("log-level", "info", "debug, info, warn or error")
 	flag.Parse()
 

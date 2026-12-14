@@ -40,7 +40,7 @@ dc --profile proxy --profile tools down -v --remove-orphans >/dev/null 2>&1 || t
 dc build -q
 # The stack bind-mounts deploy/ files. Some Docker setups (Colima, remote hosts)
 # only share part of the file system, which leaves the mounts empty.
-if ! dc run --rm -T --entrypoint cat cli /etc/hedgerow/policy.yaml 2>/dev/null | grep -q '^version:'; then
+if ! dc run --rm -T --entrypoint cat cli /etc/hedgerow/hedgerow.yaml 2>/dev/null | grep -q '^version:'; then
   echo "Docker cannot see $(pwd)/deploy: bind mounts come up empty." >&2
   echo "Clone the repository somewhere your Docker VM shares (Colima shares only your home directory by default)." >&2
   exit 1
@@ -56,9 +56,9 @@ check "app finds $PROBE_EMAIL directly" bash -c "curl -fsS 'http://127.0.0.1:800
 
 # ---------------------------------------------------------------------------
 step "2. scan, prepare, backfill and verify while a load script creates and reads users"
-cli scan --sample 500 --out /var/lib/hedgerow/policy.draft.yaml --force --pg-upstream postgres:5432 --mongo-upstream mongo:27017 | show
-dc run --rm -T --entrypoint sed cli -n '1,30p' /var/lib/hedgerow/policy.draft.yaml | show
-check "draft policy contains no seeded value" bash -c "! dc run --rm -T --entrypoint cat cli /var/lib/hedgerow/policy.draft.yaml | grep -q '@example.com'"
+cli scan --sample 500 --out /var/lib/hedgerow/hedgerow.draft.yaml --force --pg-upstream postgres:5432 --mongo-upstream mongo:27017 | show
+dc run --rm -T --entrypoint sed cli -n '1,30p' /var/lib/hedgerow/hedgerow.draft.yaml | show
+check "draft policy contains no seeded value" bash -c "! dc run --rm -T --entrypoint cat cli /var/lib/hedgerow/hedgerow.draft.yaml | grep -q '@example.com'"
 cli prepare | show
 dc --profile proxy up -d --wait proxy
 echo "    load script: creating and reading users through the proxy while backfill runs"
