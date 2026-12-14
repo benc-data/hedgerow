@@ -2,7 +2,8 @@
 
 **Field-level encryption for PostgreSQL and MongoDB, without changing your app.**
 
-Hedgerow is an open-source proxy that sits between your applications and your database.
+Hedgerow is an open-source (Apache-2.0) proxy that sits between your applications and
+PostgreSQL or MongoDB.
 It encrypts the fields you choose (emails, SSNs, names, addresses) before they reach
 the database, decrypts them on the way back for callers allowed to see them, and keeps
 exact-match lookups working through blind indexes. Your app keeps its driver and its SQL or
@@ -24,6 +25,25 @@ queries. Only the connection string changes.
 > security review. Read [docs/limitations.md](docs/limitations.md) and
 > [docs/threat-model.md](docs/threat-model.md) before you use it with real data. Please
 > [report issues](https://github.com/benc-data/hedgerow/issues).
+
+## Is Hedgerow a fit?
+
+**Good fit:**
+
+- You keep personal data (emails, SSNs, names, addresses) in PostgreSQL or MongoDB and want
+  dumps, backups, replicas and database admins to see only ciphertext.
+- Several services or an ORM touch that data, and adding encryption code to each one is
+  more change than you want.
+- Your queries on those fields are exact-match lookups (`=`, `IN`, `find({email})`).
+- You want an alert when someone reads planted decoy rows, and masked values for analysts.
+
+**Not a fit (yet):**
+
+- You need ranges, `LIKE`/regex, sorting or aggregates on the protected fields.
+- You rely on `COPY`, MongoDB aggregation pipelines, replica sets or sharded clusters for
+  protected tables and collections.
+- You need software that has had an independent security review.
+- Your threat is a compromised application or proxy host: the proxy holds the key.
 
 ## Quick start: the demo
 
@@ -64,8 +84,8 @@ have no authentication: they are published on 127.0.0.1 only, so don't expose th
 
 ```sh
 # Prebuilt Docker image (linux/amd64 and arm64) with the proxy, CLI and alert sink
-docker pull ghcr.io/benc-data/hedgerow:0.1.0-beta.1
-docker run --rm --entrypoint hedgerow ghcr.io/benc-data/hedgerow:0.1.0-beta.1 --help
+docker pull ghcr.io/benc-data/hedgerow:0.1.0-beta.2
+docker run --rm --entrypoint hedgerow ghcr.io/benc-data/hedgerow:0.1.0-beta.2 --help
 
 # or build the image yourself
 docker build -t hedgerow .
@@ -175,6 +195,22 @@ Stop writers, or switch the proxy to observe mode, before rolling back.
 | TLS with post-quantum key exchange (X25519MLKEM768) | ✅ clients and PostgreSQL 18 + OpenSSL 3.5 | ✅ clients and MongoDB 9 (MongoDB 8: classical) |
 
 The full list is in [docs/limitations.md](docs/limitations.md).
+
+## How it compares
+
+| | Hedgerow | [Acra](https://github.com/cossacklabs/acra) | [CipherStash Proxy](https://github.com/cipherstash/proxy) | MongoDB CSFLE / Queryable Encryption | pgcrypto |
+| --- | --- | --- | --- | --- | --- |
+| License | Apache-2.0 | Apache-2.0 (Community Edition) | PolyForm Internal Use (source-available) | Driver feature; automatic encryption needs Enterprise or Atlas | PostgreSQL License |
+| Databases | PostgreSQL, MongoDB | PostgreSQL, MySQL (proxy); others through its API | PostgreSQL | MongoDB | PostgreSQL |
+| Where encryption happens | Proxy, on the wire | Proxy, or in the app with its SDK | Proxy | Client driver | Inside the database server |
+| App code changes | Connection string only | Connection string only in proxy mode | Connection string, plus encrypted column types | Schema map; on Community Server, explicit encrypt calls | Every query that reads or writes the field |
+| Key service | Local key file or AWS KMS | Its own key store; KMS options vary by edition | CipherStash ZeroKMS (account needed) | Local, KMIP or cloud KMS | Keys passed to the server in SQL |
+| Decoy records that alert | Yes (canaries) | Yes (poison records) | No | No | No |
+
+Hedgerow's niche is an OSI-licensed wire proxy that covers both PostgreSQL and MongoDB
+Community Server, with canaries and per-caller views. Acra and CipherStash are more mature,
+and CipherStash supports richer queries on encrypted data; check their docs if you need
+ranges or text search.
 
 ## Documentation
 
