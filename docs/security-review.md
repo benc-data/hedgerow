@@ -90,10 +90,11 @@ Apple M1). Two targets are new in this phase.
 The crasher is kept in `internal/pg/testdata/fuzz/FuzzAnalyze/` and runs with every
 `make test`.
 
-## External audit (2026-12-14)
+## Automated second review (2026-12-14)
 
-An outside audit and code review (25 items) arrived with PR #1, which was merged: it moved
-demo and test SSNs to the never-issued 900 area and hardened `.gitignore`/`.dockerignore`.
+A second code review (25 items) was produced by an AI coding agent and arrived with PR #1,
+which was merged: it moved demo and test SSNs to the never-issued 900 area and hardened
+`.gitignore`/`.dockerignore`. Like the review above, it is not an independent audit.
 Each review item was checked against the code, with a test that failed before the fix where
 one could be written.
 
