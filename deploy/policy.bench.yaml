@@ -1,0 +1,44 @@
+# Benchmark policy: the demo policy without a decrypt limit. Used by demo/bench.sh.
+version: 1
+mode: enforce
+
+keys:
+  provider: local
+  local:
+    root_key_file: /secrets/root.key   # created by `hedgerow keygen`; never commit it
+
+alerts:
+  webhook_url: http://alert-sink:8080/hook
+  on_canary: alert
+
+audit:
+  path: /var/lib/hedgerow/audit.jsonl
+
+canary:
+  email_domain: canary.example.org
+
+callers:
+  app_rw:    { default: plaintext, max_decrypts_per_minute: 0 }
+  analytics: { default: masked, fields: { public.users.ssn: ciphertext, app.customers.address.street: ciphertext } }
+  "*":       { default: ciphertext }
+
+postgres:
+  listen: 0.0.0.0:6432
+  upstream: postgres:5432
+  catalog_dsn_env: HEDGEROW_PG_CATALOG_DSN
+  tables:
+    public.users:
+      primary_key: id
+      columns:
+        email:     { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }
+        ssn:       { encrypt: true, mask: last4 }
+        full_name: { encrypt: true, mask: initials }
+
+mongo:
+  listen: 0.0.0.0:27018
+  upstream: mongo:27017
+  collections:
+    app.customers:
+      fields:
+        email:          { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }
+        address.street: { encrypt: true, mask: redact }

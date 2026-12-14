@@ -136,8 +136,11 @@ func MongoPrepare(ctx context.Context, env *Env, c *mongo.Client, filter string)
 				env.printf("prepare %s: already prepared\n", ref.Key())
 				continue
 			}
+			// The partial filter must be one the planner can prove from an
+			// equality match, or lookups by blind index scan the collection;
+			// $exists qualifies, $type does not.
 			opts := options.Index().SetName(bidxIndexNameMongo(ref.Name)).SetPartialFilterExpression(
-				bson.D{{Key: ref.Name + policy.BidxSuffix, Value: bson.D{{Key: "$type", Value: "string"}}}})
+				bson.D{{Key: ref.Name + policy.BidxSuffix, Value: bson.D{{Key: "$exists", Value: true}}}})
 			if unique != nil {
 				opts.SetUnique(true)
 			}

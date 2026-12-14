@@ -75,6 +75,15 @@ func TestMongoMigrationLifecycle(t *testing.T) {
 	if idx["email_unique"] || !idx["fv_email_bidx"] {
 		t.Fatalf("indexes after prepare: %v", idx)
 	}
+	// Lookups by blind index must use the index, not scan the collection.
+	var plan bson.M
+	if err := admin.Database(name).RunCommand(ctx, bson.D{{Key: "explain", Value: bson.D{{Key: "find", Value: "customers"},
+		{Key: "filter", Value: bson.D{{Key: "email__bidx", Value: "0123456789abcdef0123456789abcdef"}}}}}}).Decode(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if s := fmt.Sprint(plan["queryPlanner"]); !strings.Contains(s, "IXSCAN") || !strings.Contains(s, "fv_email_bidx") {
+		t.Fatalf("blind-index lookup does not use fv_email_bidx: %s", s)
+	}
 
 	// The app keeps writing through the proxy while backfill runs.
 	app := p.mongoClient(t, name, "app_rw").Database(name).Collection("customers")

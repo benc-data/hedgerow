@@ -6,7 +6,7 @@ x-hedgerow: &hedgerow
   image: hedgerow:dev
   pull_policy: never
   volumes:
-    - ./policy.yaml:/etc/hedgerow/policy.yaml:ro
+    - ${HEDGEROW_POLICY_FILE:-./policy.yaml}:/etc/hedgerow/policy.yaml:ro
     - secrets:/secrets
     - state:/var/lib/hedgerow
   environment:
