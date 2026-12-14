@@ -1,6 +1,6 @@
 # Status: verification against SPEC.md
 
-Verified **2026-12-13** at commit `7b06a12`, from a fresh `git clone` (with `npm ci` for the
+Verified **2026-12-13** at commit `0ac4a84`, from a fresh `git clone` (with `npm ci` for the
 Node driver tests), on an Apple M1 running macOS, with Docker provided by Colima 0.10.3.
 
 | Run | Result |
