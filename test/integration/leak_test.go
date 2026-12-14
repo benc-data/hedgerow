@@ -130,9 +130,24 @@ func TestLeakMongo(t *testing.T) {
 	if _, err := exec.LookPath("mongodump"); err != nil {
 		t.Skip("mongodump not installed")
 	}
-	out, err := exec.Command("mongodump", "--uri", mongoURI, "--db", name, "--archive").Output()
+	// With --db, mongodump authenticates against that database unless the URI
+	// names an authSource; the admin credentials live in admin.
+	dumpURI := mongoURI
+	if !strings.Contains(dumpURI, "authSource=") {
+		sep := "?"
+		if strings.Contains(dumpURI, "?") {
+			sep = "&"
+		} else if !strings.HasSuffix(dumpURI, "/") {
+			sep = "/?"
+		}
+		dumpURI += sep + "authSource=admin"
+	}
+	var stderr strings.Builder
+	cmd := exec.Command("mongodump", "--uri", dumpURI, "--db", name, "--archive")
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("mongodump: %v", err)
+		t.Fatalf("mongodump: %v\n%s", err, stderr.String())
 	}
 	if !strings.Contains(string(out), "enc:v1:") {
 		t.Fatal("mongodump contains no ciphertext; wrong database?")
