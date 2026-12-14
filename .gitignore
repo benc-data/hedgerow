@@ -1,10 +1,47 @@
+# Build output
 /bin/
+
+# Keys, certs, and credential files (never commit)
 /secrets/
 *.key
 *.key.wrapped
+*.pem
+*.crt
+*.csr
+*.p12
+*.pfx
+*.p8
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+credentials.json
+*-credentials.json
+*service-account*.json
+
+# Env files (keep the committed example)
 .env
+.env.*
+!.env.example
+
+# Operator-generated policy at the repo root (hedgerow scan --out)
+/hedgerow.yaml
+/hedgerow.draft.yaml
+
+# Audit logs and local demo output
 *.jsonl
+*.log
 /demo/out/
+deploy/.demo/
+
+# Language tooling
 __pycache__/
+*.pyc
+.pytest_cache/
 node_modules/
 testdata/fuzz/*/cache
+
+# Editors / OS
+.DS_Store
+*.swp
+*~

@@ -1,5 +1,7 @@
 # Demo stack: PostgreSQL, MongoDB, the Hedgerow proxy, an alert sink and a
 # small FastAPI app. `make demo` drives it; see demo/demo.sh.
+# Passwords equal the role names (postgres, root, app_rw, …) and are local
+# dummy credentials for this stack only — not for production.
 name: hedgerow-demo
 
 x-hedgerow: &hedgerow

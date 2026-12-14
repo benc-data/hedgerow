@@ -6,13 +6,15 @@ from pymongo import MongoClient
 from sqlalchemy import create_engine, text
 
 n = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+# Combinations of well-known computer scientists; emails on example.com.
+# SSN-shaped values use area 900, which the SSA never issues.
 first = ["Ada", "Grace", "Alan", "Katherine", "Linus", "Margaret", "Dennis", "Barbara", "Ken", "Frances"]
 last = ["Lovelace", "Hopper", "Turing", "Johnson", "Torvalds", "Hamilton", "Ritchie", "Liskov", "Thompson", "Allen"]
 rows = []
 for i in range(1, n + 1):
     f, l = first[i % 10], last[(i // 10) % 10]
     rows.append({"email": f"{f}.{l}{i}@example.com".lower(), "full_name": f"{f} {l}",
-                 "ssn": f"{100 + i % 800:03d}-{i % 100:02d}-{i % 10000:04d}", "street": f"{i} Hedgerow Lane", "city": "Springfield"})
+                 "ssn": f"900-{i % 100:02d}-{i % 10000:04d}", "street": f"{i} Hedgerow Lane", "city": "Springfield"})
 
 engine = create_engine(os.environ["DATABASE_URL"])
 with engine.begin() as c:

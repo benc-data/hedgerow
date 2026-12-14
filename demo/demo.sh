@@ -102,14 +102,14 @@ OUT=$(curl -fsS "http://127.0.0.1:8000/users/search?email=ADA.Hopper10@Example.c
 show <<<"$OUT"
 check "lookup by email works through the proxy (PostgreSQL + MongoDB)" bash -c "grep -q '\"email\":\"$PROBE_EMAIL\"' <<<\"\$0\" && grep -q '\"street\":\"10 Hedgerow Lane\"' <<<\"\$0\"" "$OUT"
 NEW=$(curl -fsS -X POST http://127.0.0.1:8000/users -H 'content-type: application/json' \
-  -d '{"email":"new.person@example.org","full_name":"New Person","ssn":"222-33-4444","street":"1 Proxy Way","city":"Springfield"}')
+  -d '{"email":"new.person@example.org","full_name":"New Person","ssn":"900-12-3456","street":"1 Proxy Way","city":"Springfield"}')
 check "a user created through the proxy can be found by email" bash -c "curl -fsS 'http://127.0.0.1:8000/users/search?email=new.person@example.org' | grep -q 'New Person'"
 
 # ---------------------------------------------------------------------------
 step "4. pg_dump and mongodump show only ciphertext"
 DUMP=$(dc exec -T postgres pg_dump -U postgres --data-only -t users app)
 grep -m2 -E '^[0-9]+\s' <<<"$DUMP" | cut -c1-150 | show
-check "pg_dump has no plaintext email, name or SSN" only_ciphertext "$DUMP" -e "$PROBE_EMAIL" -e 'Ada Hopper' -e 'new.person@example.org' -e '222-33-4444'
+check "pg_dump has no plaintext email, name or SSN" only_ciphertext "$DUMP" -e "$PROBE_EMAIL" -e 'Ada Hopper' -e 'new.person@example.org' -e '900-12-3456'
 MDUMP=$(dc exec -T mongo sh -c 'rm -rf /tmp/dump && mongodump --quiet -u root -p root --authenticationDatabase admin -d app -c customers -o /tmp/dump && bsondump --quiet /tmp/dump/app/customers.bson')
 head -1 <<<"$MDUMP" | cut -c1-220 | show
 check "mongodump has no plaintext email or street" only_ciphertext "$MDUMP" -e "$PROBE_EMAIL" -e 'Hedgerow Lane' -e '1 Proxy Way'
@@ -155,7 +155,7 @@ check "the sink received a decrypt_rate_limit alert" bash -c "curl -fsS http://1
 step "7. The audit log records names and counts, never values"
 AUDIT=$(dc exec -T proxy cat /var/lib/hedgerow/audit.jsonl)
 tail -n 2 <<<"$AUDIT" | cut -c1-250 | show
-check "audit log has $(wc -l <<<"$AUDIT" | tr -d ' ') entries and no protected value" none_of "$AUDIT" -e '@example.com' -e '@example.org' -e 'Hedgerow Lane' -e 'Ada Hopper' -e '222-33-4444'
+check "audit log has $(wc -l <<<"$AUDIT" | tr -d ' ') entries and no protected value" none_of "$AUDIT" -e '@example.com' -e '@example.org' -e 'Hedgerow Lane' -e 'Ada Hopper' -e '900-12-3456'
 
 # ---------------------------------------------------------------------------
 step "8. Roll back and show plaintext restored"
