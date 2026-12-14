@@ -182,6 +182,12 @@ func TestMongoMigrationLifecycle(t *testing.T) {
 	if err := migrate.MongoRollback(ctx, env, admin, "", migrate.RollbackOptions{BackfillOptions: migrate.BackfillOptions{Batch: 1000}}); err != nil {
 		t.Fatalf("rollback: %v\n%s", err, out.String())
 	}
+	// Canaries have ObjectId _ids and seeded documents have ints; MongoDB
+	// brackets _id comparisons by type, and rollback must still finish in
+	// one pass with nothing blamed on concurrent writes.
+	if strings.Contains(out.String(), "rollback "+ns+": pass") {
+		t.Fatalf("rollback needed extra passes with no concurrent writers:\n%s", out.String())
+	}
 	idx = indexNames(t, coll)
 	if !idx["email_unique"] || idx["fv_email_bidx"] {
 		t.Fatalf("indexes after rollback: %v", idx)

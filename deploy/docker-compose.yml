@@ -1,0 +1,74 @@
+# Demo stack: PostgreSQL, MongoDB, the Hedgerow proxy, an alert sink and a
+# small FastAPI app. `make demo` drives it; see demo/demo.sh.
+name: hedgerow-demo
+
+x-hedgerow: &hedgerow
+  image: hedgerow:dev
+  pull_policy: never
+  volumes:
+    - ./policy.yaml:/etc/hedgerow/policy.yaml:ro
+    - secrets:/secrets
+    - state:/var/lib/hedgerow
+  environment:
+    HEDGEROW_POLICY: /etc/hedgerow/policy.yaml
+    HEDGEROW_PG_DSN: postgres://postgres:postgres@postgres:5432/app?sslmode=disable
+    HEDGEROW_MONGO_URI: mongodb://root:root@mongo:27017/?authSource=admin&directConnection=true
+    HEDGEROW_PG_CATALOG_DSN: postgres://fv_catalog:fv_catalog@postgres:5432/app?sslmode=disable
+
+services:
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: app }
+    volumes: [ ./initdb:/docker-entrypoint-initdb.d:ro ]
+    ports: [ "127.0.0.1:${HEDGEROW_DEMO_PG_PORT:-15432}:5432" ]
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-U", "postgres", "-d", "app" ]
+      interval: 2s
+      retries: 30
+
+  mongo:
+    image: mongo:8
+    environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: root, MONGO_INITDB_DATABASE: app }
+    volumes: [ ./mongo-init:/docker-entrypoint-initdb.d:ro ]
+    ports: [ "127.0.0.1:${HEDGEROW_DEMO_MONGO_PORT:-37017}:27017" ]
+    healthcheck:
+      test: [ "CMD", "mongosh", "--quiet", "-u", "root", "-p", "root", "--eval", "db.adminCommand('ping').ok" ]
+      interval: 2s
+      retries: 30
+
+  alert-sink:
+    <<: *hedgerow
+    build: { context: .., dockerfile: Dockerfile }   # builds hedgerow:dev for every service
+    pull_policy: build
+    entrypoint: [ "alert-sink" ]
+    command: []
+    ports: [ "127.0.0.1:8080:8080" ]
+
+  proxy:
+    <<: *hedgerow
+    profiles: [ proxy ]
+    ports: [ "127.0.0.1:6432:6432", "127.0.0.1:27018:27018" ]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+
+  cli:
+    <<: *hedgerow
+    profiles: [ tools ]
+    entrypoint: [ "hedgerow" ]
+    command: [ "--help" ]
+
+  app:
+    build: ../demo/app
+    image: hedgerow-demo-app:dev
+    environment:
+      DATABASE_URL: ${APP_DATABASE_URL:-postgresql+psycopg://app_rw:app_rw@postgres:5432/app}
+      MONGO_URL: ${APP_MONGO_URL:-mongodb://app_rw:app_rw@mongo:27017/app?authSource=app&directConnection=true}
+    ports: [ "127.0.0.1:8000:8000" ]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+
+volumes:
+  secrets:
+  state:

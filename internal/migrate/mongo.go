@@ -200,99 +200,137 @@ func backfillCollection(ctx context.Context, env *Env, c *mongo.Client, ns strin
 		return err
 	}
 	prog := newProgress(env, "backfill "+ns, total)
-	skippedShape := 0
 	for pass := 1; pass <= 50; pass++ {
-		var last any
-		conflicts := 0
-		for {
-			f := pending
-			if last != nil {
-				f = bson.D{{Key: "$and", Value: bson.A{pending, bson.D{{Key: "_id", Value: bson.D{{Key: "$gt", Value: last}}}}}}}
-			}
-			cur, err := coll.Find(ctx, f, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(int64(opts.Batch)))
-			if err != nil {
-				return err
-			}
-			var models []mongo.WriteModel
-			n := 0
-			for cur.Next(ctx) {
-				n++
-				doc := cur.Current
-				last = doc.Lookup("_id")
-				cas := bson.D{{Key: "_id", Value: doc.Lookup("_id")}}
-				var set bson.D
-				for i, r := range refs {
-					v, ok := lookupString(doc, r.Name)
-					if !ok {
-						if _, err := doc.LookupErr(strings.Split(r.Name, ".")...); err == nil {
-							skippedShape++
-						}
+		conflicts, err := sweep(ctx, coll, pending, opts, prog, func(doc bson.Raw) (mongo.WriteModel, error) {
+			cas := bson.D{{Key: "_id", Value: doc.Lookup("_id")}}
+			var set bson.D
+			for i, r := range refs {
+				v, ok := lookupString(doc, r.Name)
+				if !ok {
+					continue
+				}
+				if crypto.IsEnvelope(v) {
+					if !r.Field.BlindIndex {
 						continue
 					}
-					if crypto.IsEnvelope(v) {
-						if !r.Field.BlindIndex {
-							continue
-						}
-						if _, err := doc.LookupErr(strings.Split(r.Name+policy.BidxSuffix, ".")...); err == nil {
-							continue
-						}
-						pt, _, err := keys[i].Decrypt(v)
-						if err != nil {
-							return fmt.Errorf("decrypt %s: %w", r.Key(), err)
-						}
-						cas = append(cas, bson.E{Key: r.Name, Value: v})
-						set = append(set, bson.E{Key: r.Name + policy.BidxSuffix, Value: keys[i].BlindIndex(pt)})
+					if _, err := doc.LookupErr(strings.Split(r.Name+policy.BidxSuffix, ".")...); err == nil {
 						continue
 					}
-					envl, err := keys[i].Encrypt(v)
+					pt, _, err := keys[i].Decrypt(v)
 					if err != nil {
-						return err
+						return nil, fmt.Errorf("decrypt %s: %w", r.Key(), err)
 					}
 					cas = append(cas, bson.E{Key: r.Name, Value: v})
-					set = append(set, bson.E{Key: r.Name, Value: envl})
-					if r.Field.BlindIndex {
-						set = append(set, bson.E{Key: r.Name + policy.BidxSuffix, Value: keys[i].BlindIndex(v)})
-					}
+					set = append(set, bson.E{Key: r.Name + policy.BidxSuffix, Value: keys[i].BlindIndex(pt)})
+					continue
 				}
-				if len(set) > 0 {
-					models = append(models, mongo.NewUpdateOneModel().SetFilter(cas).SetUpdate(bson.D{{Key: "$set", Value: set}}))
-				}
-			}
-			if err := cur.Err(); err != nil {
-				_ = cur.Close(ctx)
-				return err
-			}
-			_ = cur.Close(ctx)
-			if n == 0 {
-				break
-			}
-			if len(models) > 0 {
-				res, err := coll.BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+				envl, err := keys[i].Encrypt(v)
 				if err != nil {
-					return fmt.Errorf("bulk update: %w", err)
+					return nil, err
 				}
-				conflicts += len(models) - int(res.MatchedCount)
-				prog.add(res.ModifiedCount)
+				cas = append(cas, bson.E{Key: r.Name, Value: v})
+				set = append(set, bson.E{Key: r.Name, Value: envl})
+				if r.Field.BlindIndex {
+					set = append(set, bson.E{Key: r.Name + policy.BidxSuffix, Value: keys[i].BlindIndex(v)})
+				}
 			}
-			if opts.Pause > 0 {
-				time.Sleep(opts.Pause)
+			if len(set) == 0 {
+				return nil, nil
 			}
+			return mongo.NewUpdateOneModel().SetFilter(cas).SetUpdate(bson.D{{Key: "$set", Value: set}}), nil
+		})
+		if err != nil {
+			return err
 		}
 		remaining, err := coll.CountDocuments(ctx, pending)
 		if err != nil {
 			return err
 		}
-		if remaining == 0 || remaining <= int64(skippedShape) {
-			break
+		if remaining == 0 {
+			prog.finish()
+			return nil
 		}
-		env.printf("backfill %s: pass %d left %d documents changed concurrently; retrying\n", ns, pass, remaining)
-		_ = conflicts
+		env.printf("backfill %s: pass %d done (%d skipped by concurrent writes); %d documents left, starting another pass\n",
+			ns, pass, conflicts, remaining)
 	}
-	prog.finish()
-	if skippedShape > 0 {
-		env.printf("backfill %s: %d values are not strings (arrays or other types) and were left unchanged\n", ns, skippedShape)
+	return errors.New("plaintext documents keep appearing; are writers bypassing the proxy?")
+}
+
+// sweep applies fn's write to every document matching filter, in batches
+// paged by _id. MongoDB compares _id only within a type bracket, so when a
+// lap runs dry the sweep starts another lap from the beginning; it ends when
+// a lap from the beginning finds nothing. Documents whose compare-and-swap
+// failed (a concurrent write) are excluded for the rest of the sweep and
+// counted as conflicts.
+func sweep(ctx context.Context, coll *mongo.Collection, filter bson.D, opts BackfillOptions, prog *progress,
+	fn func(bson.Raw) (mongo.WriteModel, error)) (int, error) {
+	var skip bson.A
+	var last any
+	for {
+		conds := bson.A{filter}
+		if len(skip) > 0 {
+			conds = append(conds, bson.D{{Key: "_id", Value: bson.D{{Key: "$nin", Value: skip}}}})
+		}
+		if last != nil {
+			conds = append(conds, bson.D{{Key: "_id", Value: bson.D{{Key: "$gt", Value: last}}}})
+		}
+		f := bson.D{{Key: "$and", Value: conds}}
+		cur, err := coll.Find(ctx, f, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(int64(opts.Batch)))
+		if err != nil {
+			return 0, err
+		}
+		var models []mongo.WriteModel
+		var ids bson.A
+		for cur.Next(ctx) {
+			id := cur.Current.Lookup("_id")
+			ids = append(ids, id)
+			m, err := fn(cur.Current)
+			if err != nil {
+				_ = cur.Close(ctx)
+				return 0, err
+			}
+			if m != nil {
+				models = append(models, m)
+			} else {
+				skip = append(skip, id) // nothing to do; never return it again
+			}
+		}
+		err = cur.Err()
+		_ = cur.Close(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if len(ids) == 0 {
+			if last == nil {
+				return len(skip), nil
+			}
+			last = nil // start another lap for other _id types
+			continue
+		}
+		last = ids[len(ids)-1]
+		if len(models) > 0 {
+			res, err := coll.BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+			if err != nil {
+				return 0, fmt.Errorf("bulk write: %w", err)
+			}
+			prog.add(res.ModifiedCount + res.DeletedCount)
+			if int(res.MatchedCount+res.DeletedCount) < len(models) {
+				// Find which documents still match: their CAS failed.
+				cur, err := coll.Find(ctx, bson.D{{Key: "$and", Value: bson.A{filter, bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: ids}}}}}}},
+					options.Find().SetProjection(bson.D{{Key: "_id", Value: 1}}))
+				if err != nil {
+					return 0, err
+				}
+				for cur.Next(ctx) {
+					skip = append(skip, cur.Current.Lookup("_id"))
+				}
+				_ = cur.Close(ctx)
+			}
+		}
+		if opts.Pause > 0 {
+			time.Sleep(opts.Pause)
+		}
 	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -401,94 +439,66 @@ func rollbackCollection(ctx context.Context, env *Env, c *mongo.Client, ns strin
 	}
 	prog := newProgress(env, "rollback "+ns, total)
 	canaries := 0
-	for pass := 1; pass <= 50; pass++ {
-		var last any
-		for {
-			f := enc
-			if last != nil {
-				f = bson.D{{Key: "$and", Value: bson.A{enc, bson.D{{Key: "_id", Value: bson.D{{Key: "$gt", Value: last}}}}}}}
-			}
-			cur, err := coll.Find(ctx, f, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(int64(opts.Batch)))
-			if err != nil {
-				return err
-			}
-			var models []mongo.WriteModel
-			n := 0
-			for cur.Next(ctx) {
-				n++
-				doc := cur.Current
-				id := doc.Lookup("_id")
-				last = id
-				cas := bson.D{{Key: "_id", Value: id}}
-				var set, unset bson.D
-				isCanary := false
-				for _, r := range refs {
-					if r.Field.BlindIndex {
-						if _, err := doc.LookupErr(strings.Split(r.Name+policy.BidxSuffix, ".")...); err == nil {
-							unset = append(unset, bson.E{Key: r.Name + policy.BidxSuffix, Value: ""})
-						}
+	done := false
+	for pass := 1; pass <= 50 && !done; pass++ {
+		conflicts, err := sweep(ctx, coll, enc, opts.BackfillOptions, prog, func(doc bson.Raw) (mongo.WriteModel, error) {
+			cas := bson.D{{Key: "_id", Value: doc.Lookup("_id")}}
+			var set, unset bson.D
+			isCanary := false
+			for _, r := range refs {
+				if r.Field.BlindIndex {
+					if _, err := doc.LookupErr(strings.Split(r.Name+policy.BidxSuffix, ".")...); err == nil {
+						unset = append(unset, bson.E{Key: r.Name + policy.BidxSuffix, Value: ""})
 					}
-					v, ok := lookupString(doc, r.Name)
-					if !ok || !crypto.IsEnvelope(v) {
-						continue
-					}
-					fk, err := env.fieldKeys(r)
-					if err != nil {
-						_ = cur.Close(ctx)
-						return err
-					}
-					pt, canary, err := fk.Decrypt(v)
-					if err != nil {
-						_ = cur.Close(ctx)
-						return fmt.Errorf("decrypt %s: %w", r.Key(), err)
-					}
-					isCanary = isCanary || canary
-					cas = append(cas, bson.E{Key: r.Name, Value: v})
-					set = append(set, bson.E{Key: r.Name, Value: pt})
 				}
-				if isCanary && !opts.KeepDecoys {
-					canaries++
-					models = append(models, mongo.NewDeleteOneModel().SetFilter(cas))
+				v, ok := lookupString(doc, r.Name)
+				if !ok || !crypto.IsEnvelope(v) {
 					continue
 				}
-				upd := bson.D{}
-				if len(set) > 0 {
-					upd = append(upd, bson.E{Key: "$set", Value: set})
-				}
-				if len(unset) > 0 {
-					upd = append(upd, bson.E{Key: "$unset", Value: unset})
-				}
-				if len(upd) > 0 {
-					models = append(models, mongo.NewUpdateOneModel().SetFilter(cas).SetUpdate(upd))
-				}
-			}
-			if err := cur.Err(); err != nil {
-				_ = cur.Close(ctx)
-				return err
-			}
-			_ = cur.Close(ctx)
-			if n == 0 {
-				break
-			}
-			if len(models) > 0 {
-				res, err := coll.BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+				fk, err := env.fieldKeys(r)
 				if err != nil {
-					return fmt.Errorf("bulk update: %w", err)
+					return nil, err
 				}
-				prog.add(res.ModifiedCount + res.DeletedCount)
+				pt, canary, err := fk.Decrypt(v)
+				if err != nil {
+					return nil, fmt.Errorf("decrypt %s: %w", r.Key(), err)
+				}
+				isCanary = isCanary || canary
+				cas = append(cas, bson.E{Key: r.Name, Value: v})
+				set = append(set, bson.E{Key: r.Name, Value: pt})
 			}
-			if opts.Pause > 0 {
-				time.Sleep(opts.Pause)
+			if isCanary && !opts.KeepDecoys {
+				canaries++
+				return mongo.NewDeleteOneModel().SetFilter(cas), nil
 			}
+			upd := bson.D{}
+			if len(set) > 0 {
+				upd = append(upd, bson.E{Key: "$set", Value: set})
+			}
+			if len(unset) > 0 {
+				upd = append(upd, bson.E{Key: "$unset", Value: unset})
+			}
+			if len(upd) == 0 {
+				return nil, nil
+			}
+			return mongo.NewUpdateOneModel().SetFilter(cas).SetUpdate(upd), nil
+		})
+		if err != nil {
+			return err
 		}
 		remaining, err := coll.CountDocuments(ctx, enc)
 		if err != nil {
 			return err
 		}
 		if remaining == 0 {
+			done = true
 			break
 		}
-		env.printf("rollback %s: pass %d left %d documents changed concurrently; retrying\n", ns, pass, remaining)
+		env.printf("rollback %s: pass %d done (%d skipped by concurrent writes); %d documents left, starting another pass\n",
+			ns, pass, conflicts, remaining)
+	}
+	if !done {
+		return errors.New("encrypted documents keep appearing; stop writers (or switch the proxy to observe mode) before rolling back")
 	}
 	prog.finish()
 	if canaries > 0 {

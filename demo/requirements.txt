@@ -1,0 +1,7 @@
+# Demo app and integration-test driver dependencies (versions tested).
+fastapi==0.168.0
+uvicorn==0.56.0
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.10
+pymongo==4.20.3
+httpx==0.29.0

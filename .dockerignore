@@ -1,0 +1,9 @@
+.git
+bin
+secrets
+deploy/.demo
+**/node_modules
+**/__pycache__
+*.jsonl
+*.key
+.env
