@@ -41,6 +41,17 @@ PROXY_PG="postgresql://%s:%s@proxy:6432/app"
 PROXY_MONGO="mongodb://%s:%s@proxy:27018/app?authSource=app&directConnection=true"
 
 # ---------------------------------------------------------------------------
+# A Docker config left behind by Docker Desktop names a credential helper
+# ("credsStore": "desktop") that other Docker setups such as Colima don't have,
+# and every image pull then fails with "error listing credentials".
+cfg="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+helper=$(sed -n 's/.*"credsStore"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" 2>/dev/null | head -n 1)
+if [ -n "$helper" ] && ! command -v "docker-credential-$helper" >/dev/null 2>&1; then
+  echo "Your Docker config ($cfg) uses the credential helper \"$helper\", but docker-credential-$helper is not installed," >&2
+  echo "so Docker cannot pull images. Remove the \"credsStore\" line from that file (or install the helper), then run make demo again." >&2
+  exit 1
+fi
+
 step "0. Build images and reset the stack"
 dc --profile proxy --profile tools down -v --remove-orphans >/dev/null 2>&1 || true
 dc build -q
