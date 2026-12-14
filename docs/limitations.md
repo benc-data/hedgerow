@@ -1,3 +1,86 @@
-# Limitations
+# Known limitations
 
-_To be written._
+Hedgerow is a **beta prototype**. It has not had an independent security review
+(SPEC.md stretch milestone S5). Everything below is a deliberate gap. In every case the
+proxy fails closed: it refuses the statement with a database error rather than
+forwarding a protected value unprotected.
+
+## Both databases
+
+- **Exact match only.** A protected field supports `=`, `<>`, `IN` and `IS [NOT] NULL`
+  (PostgreSQL) or `$eq`, `$ne`, `$in`, `$nin` and `null` (MongoDB), and only when it has a
+  blind index. Ranges, `LIKE`/`$regex`, sorting, grouping, `DISTINCT`, aggregates and
+  functions on protected fields are rejected.
+- **Strings only.** Protected values must be text (PostgreSQL columns become `text` after
+  `prepare`) or BSON strings.
+- **Blind indexes reveal equality.** Rows with the same normalized value share a blind index,
+  so anyone who can read the database can see which rows are equal and how often each
+  value occurs. See [threat-model.md](threat-model.md).
+- **Lookups miss rows that are still waiting for backfill.** Between `prepare` and the end of
+  `backfill`, a row written directly to the database (not through the proxy) has no blind
+  index yet, so an equality lookup through the proxy will not find it. Repoint writers at
+  the proxy before running `backfill`, as the demo does.
+- **Uniqueness gap during migration.** `prepare` moves a unique constraint from the column
+  to its blind index. Until `backfill` finishes, two plaintext rows that bypass the proxy can
+  hold the same value.
+- **Roll back with writers stopped**, or with the proxy in observe mode. Rollback uses
+  compare-and-swap and retries rows that change underneath it, but a writer that keeps
+  encrypting new rows through an enforcing proxy will keep it busy.
+- **Random nonces.** AES-GCM uses 96-bit random nonces from `crypto/rand`. Stay well below
+  about 2^32 encryptions per field key; rotate the key generation before that.
+- **Observe mode still applies caller views.** It reports would-be rejections instead of
+  blocking them, but responses are still decrypted, masked or left as ciphertext per caller.
+- **Mid-result rate limits.** When a caller exceeds `max_decrypts_per_minute` with
+  `on_limit: block`, the client gets an error part-way through the result. On PostgreSQL
+  the server-side transaction is not aborted by that error.
+- **No client TLS yet.** The proxy listens in plaintext and connects to the databases
+  without TLS. Run it on a trusted network or a sidecar. TLS is the next milestone (S1).
+- **Single root key per proxy.** Key generations are supported in the envelope, but there is
+  no rotation command yet, and there are no per-person keys (S2).
+- **Honeywords for password hashes** are not implemented (S3).
+
+## PostgreSQL
+
+- **One database per proxy.** The proxy serves only the database its catalog DSN points at;
+  connecting to any other database is refused with SQLSTATE `3D000`.
+- **Unqualified table names resolve to `public`.** A `search_path` that puts another schema
+  first is not modelled.
+- **Not supported on protected tables:** `COPY`, `MERGE`, `CREATE TABLE AS`, views and
+  rules over protected tables, `PREPARE`/`EXECUTE` SQL commands (protocol-level prepared
+  statements are fine), `INSERT ... SELECT`, SQLAlchemy's `insertmanyvalues` sentinel form,
+  and `= ANY($1)` with an array parameter.
+- **Functions and DO blocks.** A `DO` block or function body that names a protected table is
+  rejected. A function created directly on the server (not through the proxy) that reads a
+  protected table runs unchecked and returns ciphertext, or plaintext for rows not yet
+  backfilled.
+- **Multi-column unique constraints** that include a protected column compare ciphertext, so
+  they no longer enforce uniqueness of the plaintext. `prepare` reports them.
+
+## MongoDB
+
+- **Not supported on protected collections:** `aggregate` (and so `countDocuments`, change
+  streams and `$lookup`/`$unionWith`/`$out`/`$merge` that reference a protected collection),
+  `count`, `distinct`, `mapReduce`, the cross-collection `bulkWrite` command, pipeline
+  updates, and update operators other than `$set`, `$setOnInsert` and `$unset` on protected
+  paths.
+- **Arrays of sub-documents** that contain a protected path are rejected, as are positional
+  paths such as `address.0.street`.
+- **Unacknowledged writes** (`w: 0`) to a protected collection are dropped, because there is
+  no way to report an error to the client. Use acknowledged writes.
+- **Wire compression is turned off** (the proxy removes `compression` from the handshake),
+  exhaust cursors are disabled on protected collections, and legacy `OP_QUERY` is only
+  accepted for the initial handshake.
+- **Caller identity comes from SCRAM.** x.509, LDAP and OIDC users are not recognised and
+  get the `"*"` rule.
+- **`alert_and_block` and retryable reads.** Closing the connection after a canary read makes
+  drivers retry on a new connection, which hits the canary again, until the client's timeout
+  expires (about 10 seconds with default settings).
+- **Replica sets and sharded clusters** are untested; the proxy is tested against a
+  standalone server with `directConnection=true`.
+
+## Operations
+
+- The demo uses passwords equal to user names and a local key file. Use your own
+  credentials and, for anything beyond a trial, the AWS KMS key provider.
+- `scan` samples values and can miss personal data that is rare or oddly formatted; review
+  the draft policy by hand.

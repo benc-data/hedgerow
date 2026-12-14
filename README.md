@@ -1,0 +1,175 @@
+# Hedgerow
+
+**Field-level encryption for PostgreSQL and MongoDB, without changing your app.**
+
+Hedgerow is an open-source proxy that sits between your applications and your database.
+It encrypts the fields you choose (emails, SSNs, names, addresses) before they reach
+the database, decrypts them on the way back for callers allowed to see them, and keeps
+exact-match lookups working through blind indexes. Your app keeps its driver and its SQL or
+queries. Only the connection string changes.
+
+- **Dumps and backups show only ciphertext.** `pg_dump`, `mongodump`, replicas and disk
+  images never see protected plaintext.
+- **Lookups still work.** `WHERE email = $1` and `find({email})` are rewritten to blind
+  indexes, and unique constraints carry over.
+- **Per-caller views.** The app sees plaintext, analysts see `j***@example.com`, and anyone
+  else sees ciphertext.
+- **Canaries.** Plant decoy records; reading one sends a webhook alert within a second.
+- **Limits and audit.** Per-caller decrypt rate limits stop bulk exfiltration, and a JSON
+  audit log records who decrypted which fields (names and counts, never values).
+- **Migration CLI.** `scan`, `prepare`, `backfill`, `verify` and `rollback` move a live
+  database in and out of protection without downtime.
+
+> **Beta.** Hedgerow is a prototype under active development and has not had an independent
+> security review. Read [docs/limitations.md](docs/limitations.md) and
+> [docs/threat-model.md](docs/threat-model.md) before you use it with real data. Please
+> [report issues](https://github.com/benc-data/hedgerow/issues).
+
+## Quick start: the demo
+
+You need **Docker** (with the compose plugin). That's all.
+
+```sh
+git clone https://github.com/benc-data/hedgerow.git
+cd hedgerow
+make demo
+```
+
+In about a minute (longer on the first run, while images build), the demo:
+
+1. starts PostgreSQL 17, MongoDB 8, an alert sink and a small FastAPI app, and seeds
+   1,000 users;
+2. runs `scan`, `prepare`, `backfill` and `verify` while a load script creates and reads
+   users through the proxy;
+3. repoints the app at the proxy by changing only `DATABASE_URL` and `MONGO_URL`, and
+   looks users up by email;
+4. shows that `pg_dump` and `mongodump` contain only ciphertext;
+5. plants canaries, reads one through the app, and shows the alert arriving;
+6. queries as an `analytics` user (masked values), then shows bulk decryption blocked by
+   the rate limit;
+7. shows that the audit log holds no values, then rolls everything back to plaintext.
+
+Each step prints `PASS` or `FAIL`. Run with `KEEP=1 make demo` to leave the stack running
+and explore it: the app is at http://127.0.0.1:8000/docs, the alert sink at
+http://127.0.0.1:8080/events, the PostgreSQL proxy on `127.0.0.1:6432` and the MongoDB
+proxy on `127.0.0.1:27018`. Stop it with `make compose-down`.
+
+## Using Hedgerow with your own database
+
+### Install
+
+```sh
+# Docker image (proxy, CLI and alert sink)
+docker build -t hedgerow .
+
+# or from source: Go 1.27+ and a C compiler (pg_query_go uses cgo)
+make build        # bin/hedgerow-proxy, bin/hedgerow, bin/alert-sink
+```
+
+### 1. Create a key
+
+```sh
+hedgerow keygen --provider local --out secrets/root.key     # mode 0600; never commit it
+# or wrap it with AWS KMS:
+hedgerow keygen --provider aws-kms --key-id <arn> --region <region> --out secrets/root.key.kms
+```
+
+Back the key up somewhere safe. **If you lose it, the encrypted data is gone.**
+
+### 2. Find the personal data
+
+```sh
+export HEDGEROW_PG_DSN='postgres://admin:...@db:5432/app'      # direct, not via the proxy
+export HEDGEROW_MONGO_URI='mongodb://admin:...@mongo:27017/?authSource=admin'
+hedgerow scan --sample 1000 --out policy.yaml
+```
+
+Review `policy.yaml`. `scan` flags likely emails, SSNs, phone numbers, card numbers and
+names from samples. Add `callers` rules for each database user. See
+[docs/policy-reference.md](docs/policy-reference.md).
+
+### 3. Prepare the schema
+
+```sh
+hedgerow prepare        # adds <field>__bidx and its index; moves unique constraints onto it
+```
+
+### 4. Start the proxy in observe mode and repoint your apps
+
+```sh
+export HEDGEROW_PG_CATALOG_DSN='postgres://catalog_reader:...@db:5432/app'
+hedgerow-proxy -policy policy.yaml
+```
+
+Change your apps' connection strings to the proxy (port 6432 for PostgreSQL, 27018 for
+MongoDB, with `directConnection=true`). In observe mode nothing is refused, so watch the
+log for `enforce would reject` and fix or exempt those queries.
+
+### 5. Encrypt existing data
+
+```sh
+hedgerow backfill       # batches, compare-and-swap, safe alongside live traffic
+hedgerow verify         # no plaintext left; a sample decrypts and matches its blind index
+```
+
+### 6. Enforce, and lock down
+
+Set `mode: enforce` and restart the proxy. Then make sure **applications can reach the
+database only through the proxy**: firewall the database port, restrict `pg_hba.conf`
+or MongoDB's `bindIp`, and keep admin access to a separate, audited path. A client that
+bypasses the proxy writes plaintext, and lookups will not find those rows.
+
+### 7. Plant canaries
+
+```sh
+hedgerow decoy plant --table public.users --count 5
+hedgerow decoy plant --collection app.customers --count 5
+hedgerow decoy list  --table public.users
+```
+
+Canaries look like real rows, even at rest. Anyone who reads one triggers a
+`canary_read` alert.
+
+### Undo
+
+```sh
+hedgerow rollback       # decrypts everything, drops blind indexes, restores types and constraints
+```
+
+Stop writers, or switch the proxy to observe mode, before rolling back.
+
+## What works, and what doesn't
+
+| | PostgreSQL | MongoDB |
+| --- | --- | --- |
+| Insert / update / delete with protected fields | ✅ simple and extended protocol, all pgx modes | ✅ insert, update (`$set`, `$setOnInsert`, `$unset`, replacement), delete, findAndModify, upsert |
+| Exact-match lookups | ✅ `=`, `<>`, `IN`, `IS NULL` | ✅ `$eq`, `$ne`, `$in`, `$nin`, `null` |
+| Unique constraints | ✅ via the blind index | ✅ via the blind index |
+| Ranges, `LIKE`/regex, sort, aggregates on protected fields | ❌ refused | ❌ refused |
+| Tested drivers | pgx, psycopg 3 + SQLAlchemy, node-postgres, psql | Go driver, pymongo, Node driver |
+
+The full list is in [docs/limitations.md](docs/limitations.md).
+
+## Documentation
+
+- [Policy reference](docs/policy-reference.md)
+- [Threat model](docs/threat-model.md): what is protected, and what the database can
+  still learn
+- [Limitations](docs/limitations.md)
+- [Benchmarks](docs/benchmarks.md)
+- [SPEC.md](SPEC.md): the build plan
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md)
+
+## Development
+
+```sh
+make test lint            # unit tests with the race detector, golangci-lint
+make integration          # needs Docker (testcontainers), or set HEDGEROW_TEST_PG_DSN / HEDGEROW_TEST_MONGO_URI
+make leaktest             # seeds sentinel values and searches logs, audit, alerts and dumps for them
+make fuzz FUZZTIME=60s
+make bench                # pgbench and a MongoDB load generator, direct versus through the proxy
+```
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).
