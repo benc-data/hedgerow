@@ -11,6 +11,23 @@ network next to the databases.
 
 ## Results
 
+### After the Phase 2–3 hardening (final beta code)
+
+2026-12-13, fresh clone of the final code, same machine and settings as below.
+
+| Target | TPS | p50 latency | p95 latency | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| PostgreSQL direct | 25,761 | 0.57 ms | 0.94 ms | 0 |
+| PostgreSQL through Hedgerow | 9,951 | 1.42 ms | 2.77 ms | 0 |
+| MongoDB direct | 25,855 | 0.54 ms | 1.07 ms | 0 |
+| MongoDB through Hedgerow | 13,542 | 0.99 ms | 2.36 ms | 0 |
+
+Added p95 latency is **+1.8 ms** (PostgreSQL) and **+1.3 ms** (MongoDB). Throughput through
+the proxy is 39% and 52% of direct, slightly below the M8 run: within run-to-run variation
+here, but plausibly including the per-message read deadlines added in Phase 2.
+
+### M8
+
 2026-12-13, Apple M1 (8 cores, 16 GB), Docker via Colima 0.10.3 (4 vCPU, 6 GB),
 PostgreSQL 17, MongoDB 8, everything on one machine.
 

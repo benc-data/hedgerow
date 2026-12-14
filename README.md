@@ -49,6 +49,9 @@ In about a minute (longer on the first run, while images build), the demo:
    the rate limit;
 7. shows that the audit log holds no values, then rolls everything back to plaintext.
 
+With Colima, clone inside your home directory: Colima shares only that directory with
+containers, and the demo stops with an explanation if it can't see its files.
+
 Each step prints `PASS` or `FAIL`. Run with `KEEP=1 make demo` to leave the stack running
 and explore it: the app is at http://127.0.0.1:8000/docs, the alert sink at
 http://127.0.0.1:8080/events, the PostgreSQL proxy on `127.0.0.1:6432` and the MongoDB
@@ -59,7 +62,11 @@ proxy on `127.0.0.1:27018`. Stop it with `make compose-down`.
 ### Install
 
 ```sh
-# Docker image (proxy, CLI and alert sink)
+# Prebuilt Docker image (linux/amd64 and arm64) with the proxy, CLI and alert sink
+docker pull ghcr.io/benc-data/hedgerow:0.1.0-beta.1
+docker run --rm --entrypoint hedgerow ghcr.io/benc-data/hedgerow:0.1.0-beta.1 --help
+
+# or build the image yourself
 docker build -t hedgerow .
 
 # or from source: Go 1.27+ and a C compiler (pg_query_go uses cgo)
