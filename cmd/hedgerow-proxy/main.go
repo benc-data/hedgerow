@@ -85,6 +85,11 @@ func run(policyPath string, log *slog.Logger) error {
 	}
 
 	eng := &protect.Engine{Policy: pol, Keys: ring, Limiter: access.NewLimiter(), Alerts: alerts, Audit: aw, Log: log}
+	if pol.Mode == policy.ModeObserve {
+		log.Warn("mode is observe: statements are forwarded unchanged, so new writes to protected fields are stored as plaintext; switch to enforce once the observe log is clean")
+	}
+	log.Info("client limits", "max_connections", pol.Limits.MaxConnections, "handshake_timeout", pol.Limits.HandshakeTimeout.String(),
+		"message_timeout", pol.Limits.MessageTimeout.String(), "idle_timeout", pol.Limits.IdleTimeout.String(), "max_message_bytes", pol.Limits.MaxMessageBytes)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)

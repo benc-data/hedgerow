@@ -3,7 +3,6 @@ package mongo
 import (
 	"fmt"
 	"github.com/benc-data/hedgerow/internal/brand"
-	"sort"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -540,35 +539,48 @@ func revealDoc(st *protect.Statement, ci *collInfo, doc bson.D, prefix string) (
 	return out, nil
 }
 
-// protectedNames lists protected collection names per database.
-func protectedNames(p *policy.Policy) map[string][]string {
-	out := map[string][]string{}
+// protectedSet matches protected collections by bare name (in any
+// database, because pipelines and commands can name another database) or
+// by full namespace.
+type protectedSet map[string]string
+
+func protectedNames(p *policy.Policy) protectedSet {
+	out := protectedSet{}
 	if p.Mongo == nil {
 		return out
 	}
-	for ns := range p.Mongo.Collections {
-		db, coll, _ := strings.Cut(ns, ".")
-		out[db] = append(out[db], coll)
-	}
-	for k := range out {
-		sort.Strings(out[k])
+	for _, ns := range policy.SortedKeys(p.Mongo.Collections) {
+		_, coll, _ := strings.Cut(ns, ".")
+		out[ns] = ns
+		if _, ok := out[coll]; !ok {
+			out[coll] = ns
+		}
 	}
 	return out
 }
 
-// mentionsCollection reports whether a pipeline references one of names in
-// a $lookup, $graphLookup, $unionWith, $out or $merge stage.
-func mentionsCollection(v any, names []string) string {
+// targetKeys are the keys under which commands and pipeline stages name a
+// collection to read from or write to: $lookup/$graphLookup (from),
+// $unionWith, $out, $merge (string, into, coll), mapReduce (out, replace,
+// merge, reduce), renameCollection (renameCollection, to), applyOps (ns),
+// cloneCollectionAsCapped (toCollection) and create (viewOn).
+var targetKeys = map[string]bool{
+	"from": true, "coll": true, "$unionWith": true, "$out": true, "$merge": true, "into": true,
+	"out": true, "replace": true, "merge": true, "reduce": true,
+	"renameCollection": true, "to": true, "ns": true, "toCollection": true, "viewOn": true,
+	"cloneCollectionAsCapped": true, "mapReduce": true, "mapreduce": true,
+}
+
+// mentionsCollection returns the protected namespace that v names under a
+// target key, or "".
+func mentionsCollection(v any, names protectedSet) string {
 	switch x := v.(type) {
 	case bson.D:
 		for _, e := range x {
-			switch e.Key {
-			case "from", "coll", "$unionWith", "$out", "into":
+			if targetKeys[e.Key] {
 				if s, ok := e.Value.(string); ok {
-					for _, n := range names {
-						if s == n {
-							return n
-						}
+					if ns, ok := names[s]; ok {
+						return ns
 					}
 				}
 			}

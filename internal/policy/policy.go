@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -70,6 +71,8 @@ type Policy struct {
 	Callers  map[string]CallerRule `yaml:"callers"`
 	Postgres *Postgres             `yaml:"postgres"`
 	Mongo    *Mongo                `yaml:"mongo"`
+	Limits   Limits                `yaml:"limits"`
+	TLS      *TLS                  `yaml:"tls"`
 
 	// Path is the file the policy was loaded from, for messages.
 	Path string `yaml:"-"`
@@ -106,6 +109,32 @@ type Audit struct {
 	Path string `yaml:"path"`
 }
 
+// TLS configures client-facing TLS on both listeners. When present, clients
+// must use TLS.
+type TLS struct {
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+	// RequirePostQuantum allows only hybrid post-quantum key exchange
+	// (X25519MLKEM768 and the other ML-KEM hybrids), and so TLS 1.3 only.
+	RequirePostQuantum bool `yaml:"require_post_quantum"`
+}
+
+// UpstreamTLS turns on TLS to a database, with full certificate
+// verification.
+type UpstreamTLS struct {
+	CAFile     string `yaml:"ca_file"`     // PEM bundle; empty = system roots
+	ServerName string `yaml:"server_name"` // name to verify; default the upstream host
+}
+
+// Limits protects the client listeners. Every field is optional.
+type Limits struct {
+	MaxConnections   int           `yaml:"max_connections"`   // per listener; default 1000
+	HandshakeTimeout time.Duration `yaml:"handshake_timeout"` // default 30s
+	MessageTimeout   time.Duration `yaml:"message_timeout"`   // default 30s
+	IdleTimeout      time.Duration `yaml:"idle_timeout"`      // default 0 (never)
+	MaxMessageBytes  int           `yaml:"max_message_bytes"` // default 64 MiB
+}
+
 // Canary configures canary generation.
 type Canary struct {
 	EmailDomain string `yaml:"email_domain"`
@@ -132,6 +161,7 @@ type Postgres struct {
 	Listen        string            `yaml:"listen"`
 	Upstream      string            `yaml:"upstream"`
 	CatalogDSNEnv string            `yaml:"catalog_dsn_env"`
+	UpstreamTLS   *UpstreamTLS      `yaml:"upstream_tls"`
 	Tables        map[string]*Table `yaml:"tables"`
 }
 
@@ -145,6 +175,7 @@ type Table struct {
 type Mongo struct {
 	Listen      string                 `yaml:"listen"`
 	Upstream    string                 `yaml:"upstream"`
+	UpstreamTLS *UpstreamTLS           `yaml:"upstream_tls"`
 	Collections map[string]*Collection `yaml:"collections"`
 }
 
@@ -197,6 +228,18 @@ func Parse(name string, data []byte) (*Policy, error) {
 }
 
 func (p *Policy) applyDefaults() {
+	if p.Limits.MaxConnections == 0 {
+		p.Limits.MaxConnections = 1000
+	}
+	if p.Limits.HandshakeTimeout == 0 {
+		p.Limits.HandshakeTimeout = 30 * time.Second
+	}
+	if p.Limits.MessageTimeout == 0 {
+		p.Limits.MessageTimeout = 30 * time.Second
+	}
+	if p.Limits.MaxMessageBytes == 0 {
+		p.Limits.MaxMessageBytes = 64 << 20
+	}
 	if p.Alerts.OnCanary == "" {
 		p.Alerts.OnCanary = OnCanaryAlert
 	}
@@ -334,6 +377,23 @@ func (p *Policy) validate(v *validator) {
 	default:
 		v.fail([]string{"keys", "provider"}, "must be local or aws-kms, got %q", p.Keys.Provider)
 	}
+	if p.Limits.MaxConnections < 0 {
+		v.fail([]string{"limits", "max_connections"}, "must not be negative")
+	}
+	if p.Limits.HandshakeTimeout < 0 || p.Limits.MessageTimeout < 0 || p.Limits.IdleTimeout < 0 {
+		v.fail([]string{"limits"}, "timeouts must not be negative")
+	}
+	if m := p.Limits.MaxMessageBytes; m < 0 || (m > 0 && m < 1<<20) || m > 1<<30 {
+		v.fail([]string{"limits", "max_message_bytes"}, "must be between 1 MiB and 1 GiB")
+	}
+	if t := p.TLS; t != nil {
+		if t.CertFile == "" {
+			v.fail([]string{"tls", "cert_file"}, "is required when tls is set")
+		}
+		if t.KeyFile == "" {
+			v.fail([]string{"tls", "key_file"}, "is required when tls is set")
+		}
+	}
 	if u := p.Alerts.WebhookURL; u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		v.fail([]string{"alerts", "webhook_url"}, "must be an http:// or https:// URL")
 	}
@@ -461,6 +521,12 @@ func (p *Policy) validateMongo(v *validator, known map[string]bool) {
 				}
 			}
 			validateField(v, fb, c.Fields[path])
+			if known[cname+"."+path] {
+				// Keys and AAD derive from "<namespace>.<field>", so two
+				// fields with the same full name would share keys and
+				// ciphertext would move between them undetected.
+				v.fail(fb, "has the same full name (%s) as another protected field, so it would share its keys; rename one of them", cname+"."+path)
+			}
 			known[cname+"."+path] = true
 		}
 	}

@@ -268,3 +268,121 @@ func FuzzParseOpMsg(f *testing.F) {
 		}
 	})
 }
+
+// Phase 2 findings: commands that name a protected collection outside their
+// first field, including in another database and through $merge's string
+// form, must be recognised.
+func TestMentionsCollection(t *testing.T) {
+	p, _ := policy.Parse("p", []byte(mongoPolicy))
+	names := protectedNames(p)
+	hits := []bson.D{
+		{{Key: "aggregate", Value: "plain"}, {Key: "pipeline", Value: bson.A{bson.D{{Key: "$merge", Value: "customers"}}}}},
+		{{Key: "aggregate", Value: "plain"}, {Key: "pipeline", Value: bson.A{bson.D{{Key: "$out", Value: bson.D{{Key: "db", Value: "app"}, {Key: "coll", Value: "customers"}}}}}}, {Key: "$db", Value: "other"}},
+		{{Key: "renameCollection", Value: "app.customers"}, {Key: "to", Value: "app.moved"}},
+		{{Key: "renameCollection", Value: "app.plain"}, {Key: "to", Value: "app.customers"}, {Key: "dropTarget", Value: true}},
+		{{Key: "applyOps", Value: bson.A{bson.D{{Key: "op", Value: "i"}, {Key: "ns", Value: "app.customers"}, {Key: "o", Value: bson.D{{Key: "email", Value: "x"}}}}}}},
+		{{Key: "mapReduce", Value: "plain"}, {Key: "out", Value: bson.D{{Key: "replace", Value: "customers"}}}},
+		{{Key: "mapReduce", Value: "plain"}, {Key: "out", Value: "customers"}},
+		{{Key: "cloneCollectionAsCapped", Value: "plain"}, {Key: "toCollection", Value: "customers"}},
+		{{Key: "create", Value: "v"}, {Key: "viewOn", Value: "customers"}},
+	}
+	for i, cmd := range hits {
+		if got := mentionsCollection(cmd, names); got != "app.customers" {
+			t.Errorf("case %d (%s): got %q", i, cmd[0].Key, got)
+		}
+	}
+	misses := []bson.D{
+		{{Key: "aggregate", Value: "plain"}, {Key: "pipeline", Value: bson.A{bson.D{{Key: "$match", Value: bson.D{{Key: "kind", Value: "customers"}}}}}}},
+		{{Key: "renameCollection", Value: "app.a"}, {Key: "to", Value: "app.b"}},
+	}
+	for i, cmd := range misses {
+		if got := mentionsCollection(cmd, names); got != "" {
+			t.Errorf("miss %d: got %q", i, got)
+		}
+	}
+	if !crossCollection["renamecollection"] || !crossCollection["applyops"] || !crossCollection["mapreduce"] {
+		t.Error("cross-collection commands missing")
+	}
+}
+
+func TestDupKey(t *testing.T) {
+	if k := dupKey(bson.D{{Key: "q", Value: 1}, {Key: "u", Value: 2}, {Key: "q", Value: 3}}); k != "q" {
+		t.Fatalf("got %q", k)
+	}
+	if k := dupKey(bson.D{{Key: "a", Value: 1}, {Key: "b", Value: 2}}); k != "" {
+		t.Fatalf("got %q", k)
+	}
+}
+
+// Phase 2 finding: OP_QUERY commands other than the handshake, and legacy
+// write opcodes, were forwarded without inspection. MongoDB 5.0 and older
+// execute them.
+func TestLegacyQueryOnlyHandshake(t *testing.T) {
+	s := &session{}
+	enc := func(coll string, d bson.D) []byte {
+		q, _ := bson.Marshal(d)
+		return (&opQueryData{coll: coll, ret: -1, query: q}).encode()
+	}
+	for _, d := range []bson.D{
+		{{Key: "isMaster", Value: int32(1)}},
+		{{Key: "hello", Value: int32(1)}, {Key: "compression", Value: bson.A{"zstd"}}},
+		{{Key: "$query", Value: bson.D{{Key: "ismaster", Value: int32(1)}}}},
+	} {
+		if _, ok := s.handleLegacyQuery(enc("admin.$cmd", d)); !ok {
+			t.Errorf("handshake refused: %v", d)
+		}
+	}
+	// compression is stripped from a $query-wrapped handshake too.
+	out, ok := s.handleLegacyQuery(enc("admin.$cmd", bson.D{{Key: "$query", Value: bson.D{{Key: "isMaster", Value: int32(1)}, {Key: "compression", Value: bson.A{"zstd"}}}}}))
+	if !ok {
+		t.Fatal("wrapped handshake refused")
+	}
+	q, _ := parseOpQuery(out)
+	if bytes.Contains(q.query, []byte("compression")) {
+		t.Fatal("compression not stripped from wrapped handshake")
+	}
+	for name, body := range map[string][]byte{
+		"insert command": enc("app.$cmd", bson.D{{Key: "insert", Value: "customers"}, {Key: "documents", Value: bson.A{bson.D{{Key: "email", Value: "plain@example.com"}}}}}),
+		"wrapped insert": enc("app.$cmd", bson.D{{Key: "$query", Value: bson.D{{Key: "insert", Value: "customers"}}}}),
+		"legacy find":    enc("app.customers", bson.D{{Key: "email", Value: "x"}}),
+		"garbage":        {1, 2, 3},
+	} {
+		if _, ok := s.handleLegacyQuery(body); ok {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func FuzzLegacyQuery(f *testing.F) {
+	q, _ := bson.Marshal(bson.D{{Key: "isMaster", Value: int32(1)}, {Key: "compression", Value: bson.A{"zstd"}}})
+	f.Add((&opQueryData{coll: "admin.$cmd", ret: -1, query: q}).encode())
+	ins, _ := bson.Marshal(bson.D{{Key: "insert", Value: "customers"}})
+	f.Add((&opQueryData{coll: "app.$cmd", ret: -1, query: ins}).encode())
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s := &session{}
+		out, ok := s.handleLegacyQuery(b)
+		if !ok {
+			return
+		}
+		// Anything accepted must be a hello/isMaster command, possibly
+		// wrapped in $query.
+		q, err := parseOpQuery(out)
+		if err != nil {
+			t.Fatalf("accepted output does not parse: %v", err)
+		}
+		var d bson.D
+		if err := bson.Unmarshal(q.query, &d); err != nil || len(d) == 0 {
+			t.Fatalf("accepted output has no command: %v", err)
+		}
+		if d[0].Key == "$query" {
+			inner, _ := d[0].Value.(bson.D)
+			if len(inner) == 0 {
+				t.Fatal("empty $query accepted")
+			}
+			d = inner
+		}
+		if n := strings.ToLower(d[0].Key); n != "hello" && n != "ismaster" {
+			t.Fatalf("accepted command %q", d[0].Key)
+		}
+	})
+}

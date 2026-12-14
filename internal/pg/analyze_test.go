@@ -223,6 +223,10 @@ func TestAnalyzeRejects(t *testing.T) {
 		{"UPDATE users SET email = 'x'WHERE email IN ('a', $0)", "parameter $0 is out of range"},
 		{"SELECT id FROM users WHERE email = $2000000000", "parameter $2000000000 is out of range"},
 		{"SELECT id FROM users WHERE plan = $65536", "out of range"},
+		// Found by FuzzAnalyze in Phase 2: the blind-index copy of an
+		// out-of-range parameter indexed the parameter list at -1.
+		{"UPDATE users SET emAil=$0", "parameter $0 is out of range"},
+		{"UPDATE users SET full_name = $1, email = $0", "parameter $0 is out of range"},
 		{"SELECT id FROM users WHERE email ILIKE 'a%'", "LIKE"},
 		{"SELECT id FROM users WHERE email > 'a'", "operator > is not supported on protected column public.users.email"},
 		{"SELECT id FROM users WHERE email BETWEEN 'a' AND 'b'", "BETWEEN"},
@@ -331,4 +335,127 @@ func FuzzAnalyze(f *testing.F) {
 			t.Fatalf("params shorter than client params")
 		}
 	})
+}
+
+// Phase 2 finding: an unqualified name that the session's search_path could
+// resolve to a protected table in another schema was treated as public and
+// forwarded unprotected.
+func TestAnalyzeSchemaAmbiguity(t *testing.T) {
+	src := strings.Replace(analyzePolicy, "    public.users:", "    crm.contacts:\n      primary_key: id\n      columns:\n        phone: { encrypt: true }\n    public.users:", 1)
+	p, err := policy.Parse("p", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, _ := crypto.NewKeyring(bytes.Repeat([]byte{9}, 32))
+	a := NewAnalyzer(p, kr, func(string) []string { return nil })
+	for _, sql := range []string{
+		"INSERT INTO contacts (id, phone) VALUES (1, '555-0100')",
+		"SELECT phone FROM contacts",
+		"UPDATE contacts SET phone = '1'",
+		"COPY contacts FROM STDIN",
+		"SELECT * FROM users WHERE id IN (SELECT id FROM contacts)",
+	} {
+		an := a.Analyze(sql, 0)
+		if an.Reject == "" || !strings.Contains(an.Reject, "crm.contacts") {
+			t.Errorf("%s: not refused (reject=%q)", sql, an.Reject)
+		}
+	}
+	// Qualified names still work, and public tables still resolve.
+	if an := a.Analyze("INSERT INTO crm.contacts (id, phone) VALUES (1, '555-0100')", 0); an.Reject != "" || strings.Contains(an.SQL, "555-0100") {
+		t.Errorf("qualified insert: reject=%q sql=%s", an.Reject, an.SQL)
+	}
+	if an := a.Analyze("INSERT INTO users (id, email) VALUES (1, 'a@b.c')", 0); an.Reject != "" || strings.Contains(an.SQL, "a@b.c") {
+		t.Errorf("public insert: reject=%q", an.Reject)
+	}
+}
+
+// Phase 2 finding: a view, rule or inheritance child created on the server
+// could carry plaintext into a protected table under another name.
+func TestAnalyzeDependents(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	gen := uint64(1)
+	deps := map[string]string{}
+	a.Dependents = func() map[string]string { return deps }
+	a.Generation = func() uint64 { return gen }
+
+	sql := "INSERT INTO users_v (email) VALUES ('plain@example.com')"
+	if an := a.Analyze(sql, 0); an.Reject != "" {
+		t.Fatalf("before the view exists: %q", an.Reject)
+	}
+	// The catalog reloads and finds the view: the cached analysis must not
+	// be reused.
+	deps = map[string]string{"public.users_v": "public.users", "archive.users_2024": "public.users"}
+	gen++
+	for _, q := range []string{
+		sql,
+		"UPDATE users_v SET email = 'x'",
+		"SELECT * FROM users_v",
+		"INSERT INTO archive.users_2024 (email) VALUES ('p@example.com')",
+		"INSERT INTO users_2024 (email) VALUES ('p@example.com')",
+	} {
+		if an := a.Analyze(q, 0); !strings.Contains(an.Reject, "through a view, rule or inheritance") {
+			t.Errorf("%s: reject=%q", q, an.Reject)
+		}
+	}
+	if an := a.Analyze("SELECT 1 FROM other", 0); an.Reject != "" {
+		t.Errorf("unrelated: %q", an.Reject)
+	}
+}
+
+// Review check: a protected write hidden after another statement in one
+// simple query, or in a writable CTE, is still rewritten or refused.
+func TestAnalyzeIndirectWrites(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	const v = "smuggled@example.com"
+	for _, sql := range []string{
+		"SELECT 1; INSERT INTO users (email) VALUES ('" + v + "')",
+		"WITH x AS (INSERT INTO users (email) VALUES ('" + v + "') RETURNING id) SELECT * FROM x",
+		"WITH x AS (UPDATE users SET email = '" + v + "' RETURNING id) SELECT 1",
+		"INSERT INTO users (email) SELECT '" + v + "'",
+		"INSERT INTO users (email) VALUES ('" + v + "') ON CONFLICT (id) DO UPDATE SET email = '" + v + "'",
+		"PREPARE p AS INSERT INTO users (email) VALUES ('" + v + "')",
+		"CREATE FUNCTION f() RETURNS void AS $$ INSERT INTO users (email) VALUES ('" + v + "') $$ LANGUAGE sql",
+		"DO $$BEGIN INSERT INTO users (email) VALUES ('" + v + "'); END$$",
+		"MERGE INTO users u USING (SELECT 1 AS id) s ON u.id = s.id WHEN NOT MATCHED THEN INSERT (email) VALUES ('" + v + "')",
+		"COPY users (email) FROM STDIN",
+		"CREATE TABLE t AS SELECT email FROM users",
+		"CREATE RULE r AS ON INSERT TO orders DO ALSO INSERT INTO users (email) VALUES ('" + v + "')",
+		"CREATE VIEW vv AS SELECT * FROM users",
+		"CREATE TRIGGER t BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION f()",
+	} {
+		an := a.Analyze(sql, 0)
+		if an.Reject == "" && strings.Contains(an.SQL, v) {
+			t.Errorf("plaintext forwarded: %s\n  -> %s", sql, an.SQL)
+		}
+	}
+}
+
+// Phase 2 finding: DO blocks and functions running dynamic SQL could write
+// plaintext into a protected table without naming it, and the prefilter
+// skipped them without parsing.
+func TestAnalyzeDynamicSQL(t *testing.T) {
+	a, _, _ := newTestAnalyzer(t)
+	for _, sql := range []string{
+		"DO $$BEGIN EXECUTE 'INSERT INTO us' || 'ers (email) VALUES (''x@y.z'')'; END$$",
+		"/* c */ do 'begin execute ''select 1''; end'",
+		"CREATE FUNCTION f(e text) RETURNS void AS $$BEGIN EXECUTE format('INSERT INTO %I (email) VALUES ($1)', 'us'||'ers') USING e; END$$ LANGUAGE plpgsql",
+		"CREATE OR REPLACE PROCEDURE p() AS $$ SELECT dblink_exec('dbname=x', 'insert into us' || 'ers values (1)') $$ LANGUAGE sql",
+	} {
+		if an := a.Analyze(sql, 0); !strings.Contains(an.Reject, "dynamic SQL") {
+			t.Errorf("%s: reject=%q", sql, an.Reject)
+		}
+	}
+	// Code without dynamic SQL that does not mention a protected table is
+	// still allowed, and ordinary statements are not parsed needlessly.
+	for _, sql := range []string{
+		"DO $$BEGIN RAISE NOTICE 'hi'; END$$",
+		"CREATE FUNCTION add(a int, b int) RETURNS int AS 'SELECT a + b' LANGUAGE sql",
+	} {
+		if an := a.Analyze(sql, 0); an.Reject != "" {
+			t.Errorf("%s: reject=%q", sql, an.Reject)
+		}
+	}
+	if !hasWord("select 1; do $$x$$", "do") || hasWord("select done, todo from t", "do") || hasWord("select dofoo", "do") {
+		t.Error("hasWord")
+	}
 }

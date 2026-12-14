@@ -8,6 +8,8 @@
 package decoy
 
 import (
+	crand "crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -25,8 +27,14 @@ type Generator struct {
 
 // NewGenerator returns a generator for the canary email domain.
 func NewGenerator(domain string) *Generator {
-	seed := uint64(time.Now().UnixNano())
-	// Fake data only: canaries are recognised by key, not by unpredictable values.
+	// The seed comes from crypto/rand: with a guessable seed (say, the
+	// planting time) an attacker could regenerate the canary values, find
+	// those rows by blind index without decrypting them, and skip them.
+	var b [8]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		panic("crypto/rand: " + err.Error())
+	}
+	seed := binary.LittleEndian.Uint64(b[:])
 	return &Generator{Domain: domain, f: gofakeit.New(seed), r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))} //nolint:gosec
 }
 

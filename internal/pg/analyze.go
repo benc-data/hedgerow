@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"fmt"
 	"github.com/benc-data/hedgerow/internal/brand"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,13 @@ type Analyzer struct {
 	columns  ColumnLister
 	relnames []string
 
+	// Dependents, when set, returns relations that reach a protected table
+	// through a view, rule or inheritance (from the catalog).
+	Dependents func() map[string]string
+	// Generation, when set, changes whenever the catalog is reloaded; cached
+	// analyses from an earlier catalog are not reused.
+	Generation func() uint64
+
 	mu    sync.Mutex
 	cache map[string]*list.Element
 	lru   *list.List
@@ -96,7 +104,11 @@ func RejectSQL(code, reason string) string {
 // Analyze returns the analysis for sql, where declared is the number of
 // parameter types the client declared in Parse (0 for simple queries).
 func (a *Analyzer) Analyze(sql string, declared int) *Analysis {
-	key := strconv.Itoa(declared) + "\x00" + sql
+	var gen uint64
+	if a.Generation != nil {
+		gen = a.Generation()
+	}
+	key := strconv.FormatUint(gen, 10) + "\x00" + strconv.Itoa(declared) + "\x00" + sql
 	a.mu.Lock()
 	if el, ok := a.cache[key]; ok {
 		a.lru.MoveToFront(el)
@@ -129,12 +141,49 @@ func (a *Analyzer) mentionsProtected(sql string) bool {
 	if strings.Contains(low, "u&") {
 		return true
 	}
+	// DO blocks and function definitions can reach a protected table
+	// without naming it (dynamic SQL), so they are always analysed.
+	if hasWord(low, "do", "function", "procedure") {
+		return true
+	}
 	for _, r := range a.relnames {
 		if strings.Contains(low, r) {
 			return true
 		}
 	}
+	if a.Dependents != nil {
+		for name := range a.Dependents() {
+			_, rel, _ := strings.Cut(name, ".")
+			if strings.Contains(low, strings.ToLower(rel)) {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+// hasWord reports whether low contains one of words as a whole word.
+func hasWord(low string, words ...string) bool {
+	for _, w := range words {
+		for i := 0; ; {
+			j := strings.Index(low[i:], w)
+			if j < 0 {
+				break
+			}
+			j += i
+			before := j == 0 || !isIdentByte(low[j-1])
+			after := j+len(w) == len(low) || !isIdentByte(low[j+len(w)])
+			if before && after {
+				return true
+			}
+			i = j + 1
+		}
+	}
+	return false
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80
 }
 
 func (a *Analyzer) analyze(sql string, declared int) *Analysis {
@@ -150,6 +199,9 @@ func (a *Analyzer) analyze(sql string, declared int) *Analysis {
 	fp, _ := pg_query.Fingerprint(sql)
 
 	w := &walker{pol: a.pol, keys: a.keys, columns: a.columns}
+	if a.Dependents != nil {
+		w.dependents = a.Dependents()
+	}
 	rejected := false
 	reads := false
 	var reasons []string
@@ -266,15 +318,17 @@ type paramUse struct {
 }
 
 type walker struct {
-	pol      *policy.Policy
-	keys     *crypto.Keyring
-	columns  ColumnLister
-	reject   string
-	touches  bool
-	changed  bool
-	litEnc   bool
-	maxParam int32
-	uses     []*paramUse
+	pol     *policy.Policy
+	keys    *crypto.Keyring
+	columns ColumnLister
+	// dependents: relation -> protected table it reaches (see Analyzer).
+	dependents map[string]string
+	reject     string
+	touches    bool
+	changed    bool
+	litEnc     bool
+	maxParam   int32
+	uses       []*paramUse
 }
 
 func (w *walker) fail(format string, args ...any) {
@@ -313,6 +367,11 @@ func (w *walker) stmt(parent *scope, n *pg_query.Node) []outCol {
 	case *pg_query.Node_DoStmt, *pg_query.Node_CreateFunctionStmt:
 		if t := w.bodyMentions(n); t != "" {
 			w.fail("%s bodies that mention protected table %s are not supported", stmtName(n), t)
+		} else if bodyDynamic(n) && w.pol.Postgres != nil && len(w.pol.Postgres.Tables) > 0 {
+			// Dynamic SQL can name a protected table in pieces
+			// ('us' || 'ers'), so it is refused whatever it mentions.
+			w.touches = true
+			w.fail("%s bodies that run dynamic SQL (EXECUTE) are not supported through the proxy; create them directly on the database", stmtName(n))
 		}
 	}
 	return nil
@@ -351,17 +410,65 @@ func (w *walker) resolveRangeVar(sc *scope, rv *pg_query.RangeVar) *rel {
 			return &rel{name: name, derived: c.derived, bidx: c.bidx}
 		}
 	}
-	schema := rv.Schemaname
-	if schema == "" {
-		schema = "public"
-	}
-	ns := schema + "." + rv.Relname
+	ns, t, other := w.lookupTable(rv.Schemaname, rv.Relname)
 	r := &rel{name: name, ns: ns}
-	if t := w.pol.PGTable(schema, rv.Relname); t != nil {
+	if other != "" {
+		w.touches = true
+		if w.dependent(rv.Schemaname, rv.Relname) != "" {
+			w.fail("relation %s reaches protected table %s through a view, rule or inheritance; this is not supported", rv.Relname, other)
+		} else {
+			w.fail("table name %s is ambiguous: protected table %s exists; qualify the name with its schema", rv.Relname, other)
+		}
+		return r
+	}
+	if t != nil {
 		r.table = t
 		w.touches = true
 	}
 	return r
+}
+
+// dependent returns the protected table that relation schema.relname
+// reaches through a view, rule or inheritance, or "". An unqualified name
+// matches a dependent in any schema. A protected table with rules of its
+// own is a dependent of itself.
+func (w *walker) dependent(schema, relname string) string {
+	if len(w.dependents) == 0 {
+		return ""
+	}
+	if schema != "" {
+		return w.dependents[schema+"."+relname]
+	}
+	for name, prot := range w.dependents {
+		if _, rel, _ := strings.Cut(name, "."); rel == relname {
+			return prot
+		}
+	}
+	return ""
+}
+
+// lookupTable resolves a table reference against the policy. Unqualified
+// names are taken to be in public. Because the session's search_path could
+// resolve an unqualified name to a protected table in another schema, such
+// a name is reported in other (the protected table's name) and must be
+// refused: guessing would forward plaintext into a protected table.
+func (w *walker) lookupTable(schema, relname string) (ns string, t *policy.Table, other string) {
+	if dep := w.dependent(schema, relname); dep != "" {
+		return schema + "." + relname, nil, dep
+	}
+	if schema != "" {
+		return schema + "." + relname, w.pol.PGTable(schema, relname), ""
+	}
+	ns = "public." + relname
+	if w.pol.Postgres != nil {
+		for _, name := range policy.SortedKeys(w.pol.Postgres.Tables) {
+			sch, rel, _ := strings.Cut(name, ".")
+			if rel == relname && sch != "public" {
+				return ns, nil, name
+			}
+		}
+	}
+	return ns, w.pol.PGTable("public", relname), ""
 }
 
 // fromItem adds the relations of one FROM-clause item to sc.
@@ -953,8 +1060,9 @@ func (w *walker) bidxValue(n *pg_query.Node, ref policy.FieldRef) *pg_query.Node
 		return pg_query.MakeAConstStrNode(fk.BlindIndex(s), -1)
 	case *pg_query.Node_ParamRef:
 		p := &pg_query.ParamRef{Number: x.ParamRef.Number, Location: -1}
-		w.useParam(p, ParamBidx, ref)
-		w.uses[len(w.uses)-1].synthetic = true
+		if u := w.useParam(p, ParamBidx, ref); u != nil {
+			u.synthetic = true
+		}
 		return &pg_query.Node{Node: &pg_query.Node_ParamRef{ParamRef: p}}
 	case *pg_query.Node_TypeCast:
 		return w.bidxValue(x.TypeCast.Arg, ref)
@@ -969,17 +1077,21 @@ func isDefault(n *pg_query.Node) bool { return n.GetSetToDefault() != nil }
 // maxParams is PostgreSQL's limit on bind parameters per statement.
 const maxParams = 65535
 
-func (w *walker) useParam(p *pg_query.ParamRef, kind ParamKind, ref policy.FieldRef) {
+// useParam records a use of parameter p and returns it, or nil when the
+// parameter number is out of range (the statement is then refused).
+func (w *walker) useParam(p *pg_query.ParamRef, kind ParamKind, ref policy.FieldRef) *paramUse {
 	if p.Number < 1 || p.Number > maxParams {
 		// PostgreSQL rejects these too; refuse before they index or size
 		// the parameter plan.
 		w.fail("parameter $%d is out of range", p.Number)
-		return
+		return nil
 	}
 	if p.Number > w.maxParam {
 		w.maxParam = p.Number
 	}
-	w.uses = append(w.uses, &paramUse{node: p, num: p.Number, kind: kind, ref: ref})
+	u := &paramUse{node: p, num: p.Number, kind: kind, ref: ref}
+	w.uses = append(w.uses, u)
+	return u
 }
 
 // assignParams gives each distinct (parameter, transform) pair its own
@@ -1349,12 +1461,12 @@ func (w *walker) firstProtected(n *pg_query.Node) string {
 			return
 		}
 		if rv, ok := m.Interface().(*pg_query.RangeVar); ok {
-			schema := rv.Schemaname
-			if schema == "" {
-				schema = "public"
+			ns, t, other := w.lookupTable(rv.Schemaname, rv.Relname)
+			if other != "" {
+				ns, t = other, &policy.Table{}
 			}
-			if w.pol.PGTable(schema, rv.Relname) != nil {
-				found = schema + "." + rv.Relname
+			if t != nil {
+				found = ns
 				w.touches = true
 				return
 			}
@@ -1379,7 +1491,7 @@ func (w *walker) firstProtected(n *pg_query.Node) string {
 }
 
 // bodyMentions reports a protected table name found in a DO or function body.
-func (w *walker) bodyMentions(n *pg_query.Node) string {
+func bodyTexts(n *pg_query.Node) []string {
 	var texts []string
 	var visit func(m protoreflect.Message)
 	visit = func(m protoreflect.Message) {
@@ -1402,6 +1514,11 @@ func (w *walker) bodyMentions(n *pg_query.Node) string {
 		})
 	}
 	visit(n.ProtoReflect())
+	return texts
+}
+
+func (w *walker) bodyMentions(n *pg_query.Node) string {
+	texts := bodyTexts(n)
 	if w.pol.Postgres == nil {
 		return ""
 	}
@@ -1414,5 +1531,29 @@ func (w *walker) bodyMentions(n *pg_query.Node) string {
 			}
 		}
 	}
+	for dep, prot := range w.dependents {
+		_, relname, _ := strings.Cut(dep, ".")
+		for _, t := range texts {
+			if strings.Contains(t, strings.ToLower(relname)) {
+				w.touches = true
+				return prot
+			}
+		}
+	}
 	return ""
+}
+
+// dynamicSQL matches code that runs SQL built at run time: PL/pgSQL
+// EXECUTE, and functions that execute a query string. The proxy cannot see
+// which tables such SQL touches.
+var dynamicSQL = regexp.MustCompile(`\b(execute|dblink\w*|query_to_xml\w*|pg_background\w*)\b`)
+
+// bodyDynamic reports whether a DO block or function body runs dynamic SQL.
+func bodyDynamic(n *pg_query.Node) bool {
+	for _, t := range bodyTexts(n) {
+		if dynamicSQL.MatchString(t) {
+			return true
+		}
+	}
+	return false
 }

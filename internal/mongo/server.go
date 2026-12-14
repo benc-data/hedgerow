@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/policy"
 	"github.com/benc-data/hedgerow/internal/protect"
 )
@@ -22,7 +23,8 @@ type Server struct {
 	log       *slog.Logger
 	rw        *rewriter
 	colls     map[string]*collInfo
-	protected map[string][]string // db -> protected collection names
+	protected protectedSet // protected collections by name and namespace
+	limits    netguard.Limits
 
 	wg sync.WaitGroup
 }
@@ -36,6 +38,7 @@ func NewServer(eng *protect.Engine, upstream string) *Server {
 		rw:        &rewriter{keys: eng.Keys},
 		colls:     map[string]*collInfo{},
 		protected: protectedNames(eng.Policy),
+		limits:    netguard.FromPolicy(eng.Policy.Limits),
 	}
 	if eng.Policy.Mongo != nil {
 		for ns, c := range eng.Policy.Mongo.Collections {
@@ -56,6 +59,7 @@ func (s *Server) enforce() bool { return s.eng.Policy.Mode == policy.ModeEnforce
 
 // Serve accepts connections on ln until ctx ends.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	ln = netguard.Listen(ln, s.limits.MaxConns, s.log)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
@@ -74,12 +78,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					s.log.Error("session panic; connection closed")
-					_ = c.Close()
-				}
-			}()
+			defer netguard.Recover(s.log, "mongo session", func() { _ = c.Close() })
 			newSession(s, c).run()
 		}()
 	}

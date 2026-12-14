@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 const validPolicy = `version: 1
@@ -81,6 +82,24 @@ func TestParseValid(t *testing.T) {
 	}
 }
 
+func TestLimits(t *testing.T) {
+	p, err := Parse("p.yaml", []byte(validPolicy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Limits.MaxConnections != 1000 || p.Limits.HandshakeTimeout != 30*time.Second ||
+		p.Limits.MessageTimeout != 30*time.Second || p.Limits.IdleTimeout != 0 || p.Limits.MaxMessageBytes != 64<<20 {
+		t.Fatalf("defaults: %+v", p.Limits)
+	}
+	p, err = Parse("p.yaml", []byte(validPolicy+"limits:\n  max_connections: 5\n  idle_timeout: 10m\n  max_message_bytes: 2097152\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Limits.MaxConnections != 5 || p.Limits.IdleTimeout != 10*time.Minute || p.Limits.MaxMessageBytes != 2<<20 {
+		t.Fatalf("explicit: %+v", p.Limits)
+	}
+}
+
 func TestDefaultsStarRule(t *testing.T) {
 	src := strings.Replace(validPolicy, `  "*":         { default: ciphertext }`+"\n", "", 1)
 	p, err := Parse("p.yaml", []byte(src))
@@ -131,6 +150,10 @@ func TestValidationErrors(t *testing.T) {
 		{"mongo listen", "listen: 0.0.0.0:27018", "listen: \"\"", "mongo.listen", 30},
 		{"mongo upstream", "upstream: mongo:27017", "upstream: \"\"", "mongo.upstream", 31},
 		{"no fields", "      fields:\n        email:          { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }\n        address.street: { encrypt: true, mask: redact }\n", "      fields: {}\n", "mongo.collections.app.customers.fields", 34},
+		{"key collision", "address.street: { encrypt: true, mask: redact }\n", "address.street: { encrypt: true, mask: redact }\n    app.customers.address:\n      fields:\n        street: { encrypt: true }\n", "mongo.collections.app.customers.address.fields.street", 39},
+		{"limit conns", "address.street: { encrypt: true, mask: redact }\n", "address.street: { encrypt: true, mask: redact }\nlimits:\n  max_connections: -1\n", "limits.max_connections", 38},
+		{"limit message", "address.street: { encrypt: true, mask: redact }\n", "address.street: { encrypt: true, mask: redact }\nlimits:\n  max_message_bytes: 100\n", "limits.max_message_bytes", 38},
+		{"limit timeout", "address.street: { encrypt: true, mask: redact }\n", "address.street: { encrypt: true, mask: redact }\nlimits:\n  idle_timeout: -1s\n", "limits", 37},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

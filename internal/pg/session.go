@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgproto3"
 
+	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/policy"
 	"github.com/benc-data/hedgerow/internal/protect"
 )
@@ -77,6 +78,7 @@ type session struct {
 	sr     *bufio.Reader
 	sw     *bufio.Writer
 	ps     *protect.Session
+	guard  *netguard.Guard
 
 	mu      sync.Mutex
 	queue   []*pending
@@ -97,6 +99,7 @@ func newSession(srv *Server, c net.Conn) *session {
 		srv:       srv,
 		log:       srv.log.With("client", c.RemoteAddr().String()),
 		client:    c,
+		guard:     &netguard.Guard{Conn: c, Limits: srv.limits},
 		cr:        bufio.NewReaderSize(c, bufSize),
 		cw:        bufio.NewWriterSize(c, bufSize),
 		stmts:     map[string]*stmtState{},
@@ -109,6 +112,7 @@ var errCancelHandled = errors.New("cancel request forwarded")
 
 func (s *session) run() {
 	defer func() { _ = s.client.Close() }()
+	s.guard.Handshake()
 	err := s.startup()
 	if err != nil {
 		if !errors.Is(err, errCancelHandled) && !errors.Is(err, io.EOF) {
@@ -117,8 +121,14 @@ func (s *session) run() {
 		return
 	}
 	defer func() { _ = s.server.Close() }()
+	s.guard.Done()
 	done := make(chan error, 1)
 	go func() {
+		defer netguard.Recover(s.log, "postgres server loop", func() {
+			_ = s.client.Close()
+			_ = s.server.Close()
+			done <- errors.New("panic")
+		})
 		err := s.serverLoop()
 		_ = s.client.Close()
 		_ = s.server.Close()
@@ -197,7 +207,7 @@ func (s *session) sendFatal(code, msg string) {
 // ReadyForQuery.
 func (s *session) authRelay() error {
 	for {
-		typ, body, err := readMsg(s.sr)
+		typ, body, err := readMsg(s.sr, nil)
 		if err != nil {
 			return err
 		}
@@ -215,7 +225,7 @@ func (s *session) authRelay() error {
 			switch binary.BigEndian.Uint32(body) {
 			case 0, 12: // AuthenticationOk, SASLFinal
 			default: // a request the client must answer
-				ctyp, cbody, err := readMsg(s.cr)
+				ctyp, cbody, err := readMsg(s.cr, s.guard)
 				if err != nil {
 					return err
 				}
@@ -248,7 +258,7 @@ func (s *session) push(p *pending) {
 
 func (s *session) clientLoop() error {
 	for {
-		typ, body, err := readMsg(s.cr)
+		typ, body, err := readMsg(s.cr, s.guard)
 		if err != nil {
 			return err
 		}
@@ -582,7 +592,7 @@ func (s *session) popThroughSync() {
 
 func (s *session) serverLoop() error {
 	for {
-		typ, body, err := readMsg(s.sr)
+		typ, body, err := readMsg(s.sr, nil)
 		if err != nil {
 			return err
 		}

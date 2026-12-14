@@ -224,6 +224,8 @@ type proxyOpts struct {
 	limit    int
 	mongoDB  string // database name to use in place of "app"
 	keyFile  string // reuse an existing key file
+	// policyEdit, when set, rewrites the policy text before it is parsed.
+	policyEdit func(string) string
 }
 
 type proxy struct {
@@ -352,6 +354,9 @@ func startProxy(t *testing.T, db *pgDB, o proxyOpts) *proxy {
 	}
 	if o.mongoDB != "" {
 		src = strings.ReplaceAll(src, "app.customers", o.mongoDB+".customers")
+	}
+	if o.policyEdit != nil {
+		src = o.policyEdit(src)
 	}
 	p.policyPath = filepath.Join(dir, "policy.yaml")
 	_ = os.WriteFile(p.policyPath, []byte(src), 0o600)

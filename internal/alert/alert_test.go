@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -65,5 +66,18 @@ func TestEmitNeverBlocks(t *testing.T) {
 	}
 	if d.Dropped() == 0 {
 		t.Fatal("expected drops when the queue is full")
+	}
+}
+
+// Phase 2 finding: delivery errors quoted the webhook URL, which often
+// carries a secret token, into the proxy log.
+func TestWebhookErrorOmitsURL(t *testing.T) {
+	w := &Webhook{URL: "http://127.0.0.1:1/hook?token=s3cr3t-token"}
+	err := w.Send(context.Background(), Event{Kind: "canary_read"})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "s3cr3t-token") || strings.Contains(err.Error(), "127.0.0.1:1/hook") {
+		t.Fatalf("URL in error: %v", err)
 	}
 }

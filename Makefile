@@ -29,7 +29,9 @@ FUZZTIME ?= 60s
 fuzz:
 	$(GO) test ./internal/crypto -run '^$$' -fuzz FuzzParseEnvelope -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/mongo -run '^$$' -fuzz FuzzParseOpMsg -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/mongo -run '^$$' -fuzz FuzzLegacyQuery -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/pg -run '^$$' -fuzz FuzzAnalyze -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/pg -run '^$$' -fuzz FuzzPGWire -fuzztime $(FUZZTIME)
 
 leaktest:
 	$(GO) test -tags integration -count=1 -timeout 20m -run TestLeak ./test/integration/...

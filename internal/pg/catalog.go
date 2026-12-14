@@ -41,6 +41,11 @@ type catalogSnapshot struct {
 	database string
 	cols     map[uint64]colInfo
 	columns  map[string][]string // table -> column names in attnum order
+	// dependents maps "schema.relation" of every view, rule-bearing
+	// relation or inheritance child that reaches a protected table to that
+	// protected table.
+	dependents map[string]string
+	gen        uint64
 }
 
 func colKey(oid uint32, attnum uint16) uint64 { return uint64(oid)<<16 | uint64(attnum) }
@@ -52,12 +57,13 @@ type Catalog struct {
 	dsn  string
 	log  *slog.Logger
 	snap atomic.Pointer[catalogSnapshot]
+	gen  atomic.Uint64
 }
 
 // NewCatalog creates an empty catalog; call Load before use.
 func NewCatalog(pol *policy.Policy, dsn string, log *slog.Logger) *Catalog {
 	c := &Catalog{pol: pol, dsn: dsn, log: log}
-	c.snap.Store(&catalogSnapshot{cols: map[uint64]colInfo{}, columns: map[string][]string{}})
+	c.snap.Store(&catalogSnapshot{cols: map[uint64]colInfo{}, columns: map[string][]string{}, dependents: map[string]string{}})
 	return c
 }
 
@@ -73,6 +79,75 @@ func (c *Catalog) Database() string { return c.snap.Load().database }
 
 // Columns returns a protected table's column names in order.
 func (c *Catalog) Columns(ns string) []string { return c.snap.Load().columns[ns] }
+
+// Dependents returns the relations that reach a protected table through a
+// view, rule or inheritance, keyed by "schema.relation".
+func (c *Catalog) Dependents() map[string]string { return c.snap.Load().dependents }
+
+// Generation changes every time the catalog is reloaded.
+func (c *Catalog) Generation() uint64 { return c.snap.Load().gen }
+
+// dependentsQuery lists relations that depend on the given relations: views
+// and relations with rules (through pg_rewrite), and inheritance children
+// and partitions (through pg_inherits).
+const dependentsQuery = `
+	SELECT DISTINCT dn.nspname || '.' || dc.relname, n.nspname || '.' || c.relname
+	FROM pg_depend d
+	JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+	JOIN pg_class dc ON dc.oid = r.ev_class
+	JOIN pg_namespace dn ON dn.oid = dc.relnamespace
+	JOIN pg_class c ON d.refclassid = 'pg_class'::regclass AND c.oid = d.refobjid
+	JOIN pg_namespace n ON n.oid = c.relnamespace
+	WHERE n.nspname || '.' || c.relname = ANY($1) AND dc.oid <> c.oid
+	UNION
+	SELECT cn.nspname || '.' || cc.relname, pn.nspname || '.' || pc.relname
+	FROM pg_inherits i
+	JOIN pg_class cc ON cc.oid = i.inhrelid
+	JOIN pg_namespace cn ON cn.oid = cc.relnamespace
+	JOIN pg_class pc ON pc.oid = i.inhparent
+	JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+	WHERE pn.nspname || '.' || pc.relname = ANY($1)`
+
+// loadDependents follows dependencies transitively (a view over a view
+// over a protected table) and maps each dependent to the protected table
+// it reaches. Rules on a protected table itself are not listed: they see
+// only ciphertext.
+func loadDependents(ctx context.Context, conn *pgx.Conn, protected []string) (map[string]string, error) {
+	out := map[string]string{}
+	root := map[string]string{}
+	for _, p := range protected {
+		root[p] = p
+	}
+	frontier := protected
+	for depth := 0; len(frontier) > 0 && depth < 32; depth++ {
+		rows, err := conn.Query(ctx, dependentsQuery, frontier)
+		if err != nil {
+			return nil, err
+		}
+		var next []string
+		for rows.Next() {
+			var dep, on string
+			if err := rows.Scan(&dep, &on); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if _, seen := out[dep]; seen {
+				continue
+			}
+			out[dep] = root[on]
+			if _, isRoot := root[dep]; !isRoot {
+				root[dep] = root[on]
+				next = append(next, dep)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		frontier = next
+	}
+	return out, nil
+}
 
 // Load reads table metadata with the read-only catalog login. In enforce
 // mode it refuses a policy column that is missing, not text, or lacks its
@@ -159,6 +234,13 @@ func (c *Catalog) Load(ctx context.Context) error {
 		sort.Strings(problems)
 		return fmt.Errorf("catalog check failed: %s", strings.Join(problems, "; "))
 	}
+	if snap.dependents, err = loadDependents(ctx, conn, names); err != nil {
+		return fmt.Errorf("catalog dependents query: %w", err)
+	}
+	if len(snap.dependents) > 0 {
+		c.log.Warn("relations depend on protected tables; statements naming them are refused", "count", len(snap.dependents))
+	}
+	snap.gen = c.gen.Add(1)
 	c.snap.Store(snap)
 	return nil
 }

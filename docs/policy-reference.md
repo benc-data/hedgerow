@@ -62,7 +62,19 @@ mongo:
       fields:
         email:          { encrypt: true, blind_index: true, normalize: lower_trim, mask: email }
         address.street: { encrypt: true, mask: redact }   # dotted paths into sub-documents
+
+limits:                    # optional; protects both client listeners
+  max_connections: 1000    # per listener; extra connections are closed at once
+  handshake_timeout: 30s   # startup and authentication (PostgreSQL), first message (MongoDB)
+  message_timeout: 30s     # a message that has started must arrive in full within this
+  idle_timeout: 0s         # close clients idle between messages this long; 0 = never
+  max_message_bytes: 67108864   # 1 MiB to 1 GiB; larger messages close the connection
 ```
+
+Two protected fields may not have the same full name `<namespace>.<field>` (for example
+`app.customers` + `address.street` and `app.customers.address` + `street`, or a
+PostgreSQL table and a MongoDB collection both called `public.users`): keys and
+associated data derive from that name, so they would share keys.
 
 ## Fields
 
@@ -85,9 +97,11 @@ error (MongoDB); with `alert` the values are served and an alert is sent.
 
 ## Modes
 
-- **observe**: nothing is rejected. Statements that enforce mode would refuse are logged
-  (`enforce would reject`). New writes are still encrypted, and reads still follow each
-  caller's view. Use it while you repoint applications and before `backfill`.
+- **observe**: statements are forwarded **unchanged**, as SPEC.md specifies: nothing is
+  rejected, and new writes to protected fields are stored as **plaintext**. Statements
+  that enforce mode would refuse or rewrite are logged (`enforce would reject`,
+  `enforce would rewrite`). Reads still follow each caller's view. Use it only while you
+  repoint applications, before `prepare`/`backfill`; the proxy logs a warning at startup.
 - **enforce**: unsupported statements on protected fields are refused with a database error
   (SQLSTATE `0A000`, or MongoDB code 2 `BadValue`), and the session stays usable.
 

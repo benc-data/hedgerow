@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/protect"
 )
 
@@ -19,23 +20,29 @@ type Server struct {
 	cat      *Catalog
 	upstream string
 	log      *slog.Logger
+	limits   netguard.Limits
 
 	wg sync.WaitGroup
 }
 
 // NewServer wires a proxy server. The catalog must already be loaded.
 func NewServer(eng *protect.Engine, cat *Catalog, upstream string) *Server {
+	an := NewAnalyzer(eng.Policy, eng.Keys, cat.Columns)
+	an.Dependents = cat.Dependents
+	an.Generation = cat.Generation
 	return &Server{
 		eng:      eng,
-		an:       NewAnalyzer(eng.Policy, eng.Keys, cat.Columns),
+		an:       an,
 		cat:      cat,
 		upstream: upstream,
 		log:      eng.Log.With("proto", "postgres"),
+		limits:   netguard.FromPolicy(eng.Policy.Limits),
 	}
 }
 
 // Serve accepts connections on ln until ctx ends.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	ln = netguard.Listen(ln, s.limits.MaxConns, s.log)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
@@ -54,12 +61,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					s.log.Error("session panic; connection closed", "panic", "recovered")
-					_ = c.Close()
-				}
-			}()
+			defer netguard.Recover(s.log, "postgres session", func() { _ = c.Close() })
 			newSession(s, c).run()
 		}()
 	}

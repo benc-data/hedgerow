@@ -33,6 +33,11 @@ forwarding a protected value unprotected.
 - **Mid-result rate limits.** When a caller exceeds `max_decrypts_per_minute` with
   `on_limit: block`, the client gets an error part-way through the result. On PostgreSQL
   the server-side transaction is not aborted by that error.
+- **Observe mode writes plaintext.** Observe forwards statements unchanged (SPEC.md), so new
+  writes to protected fields are stored unencrypted until you switch to enforce.
+- **Clients with DDL rights.** A client allowed to create triggers or functions directly on
+  the server can route plaintext into a protected table in ways the proxy cannot see. The
+  lock-down step in the README removes those rights from application roles.
 - **No client TLS yet.** The proxy listens in plaintext and connects to the databases
   without TLS. Run it on a trusted network or a sidecar. TLS is the next milestone (S1).
 - **Single root key per proxy.** Key generations are supported in the envelope, but there is
@@ -44,13 +49,19 @@ forwarding a protected value unprotected.
 - **One database per proxy.** The proxy serves only the database its catalog DSN points at;
   connecting to any other database is refused with SQLSTATE `3D000`.
 - **Unqualified table names resolve to `public`.** A `search_path` that puts another schema
-  first is not modelled.
+  first is not modelled. An unqualified name that matches a protected table in another
+  schema is refused; qualify it (`crm.contacts`).
+- **Views, rules and inheritance.** Relations that reach a protected table through a view,
+  a rule or inheritance (including partitions) are found in the catalog at startup and on
+  each refresh (every 5 minutes) and refused. One created after the last refresh is not
+  known until the next one; restart the proxy after such DDL.
 - **Not supported on protected tables:** `COPY`, `MERGE`, `CREATE TABLE AS`, views and
   rules over protected tables, `PREPARE`/`EXECUTE` SQL commands (protocol-level prepared
   statements are fine), `INSERT ... SELECT`, SQLAlchemy's `insertmanyvalues` sentinel form,
   and `= ANY($1)` with an array parameter.
-- **Functions and DO blocks.** A `DO` block or function body that names a protected table is
-  rejected. A function created directly on the server (not through the proxy) that reads a
+- **Functions and DO blocks.** A `DO` block or function body that names a protected table, or
+  that runs dynamic SQL (`EXECUTE`, `dblink`, `query_to_xml`), is rejected. Create such code
+  directly on the database. A function created directly on the server (not through the proxy) that reads a
   protected table runs unchecked and returns ciphertext, or plaintext for rows not yet
   backfilled.
 - **Multi-column unique constraints** that include a protected column compare ciphertext, so
@@ -60,16 +71,21 @@ forwarding a protected value unprotected.
 
 - **Not supported on protected collections:** `aggregate` (and so `countDocuments`, change
   streams and `$lookup`/`$unionWith`/`$out`/`$merge` that reference a protected collection),
-  `count`, `distinct`, `mapReduce`, the cross-collection `bulkWrite` command, pipeline
-  updates, and update operators other than `$set`, `$setOnInsert` and `$unset` on protected
-  paths.
+  `count`, `distinct`, `mapReduce`, `explain`, the cross-collection `bulkWrite` command,
+  pipeline updates, and update operators other than `$set`, `$setOnInsert` and `$unset` on
+  protected paths. Commands addressed to another collection that name a protected one
+  (`$merge`, `$out`, `mapReduce` output, `renameCollection`, `applyOps`,
+  `cloneCollectionAsCapped`, a view's `viewOn`) are refused, in any database. Because
+  matching is by name, a collection elsewhere that shares a protected collection's name
+  is refused in those positions too.
 - **Arrays of sub-documents** that contain a protected path are rejected, as are positional
   paths such as `address.0.street`.
 - **Unacknowledged writes** (`w: 0`) to a protected collection are dropped, because there is
   no way to report an error to the client. Use acknowledged writes.
 - **Wire compression is turned off** (the proxy removes `compression` from the handshake),
   exhaust cursors are disabled on protected collections, and legacy `OP_QUERY` is only
-  accepted for the initial handshake.
+  accepted for the initial `hello`/`isMaster`. Any other legacy opcode (`OP_INSERT`,
+  `OP_UPDATE`, `OP_DELETE`, ...) closes the connection.
 - **Caller identity comes from SCRAM.** x.509, LDAP and OIDC users are not recognised and
   get the `"*"` rule.
 - **`alert_and_block` and retryable reads.** Closing the connection after a canary read makes

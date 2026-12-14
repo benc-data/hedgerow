@@ -14,6 +14,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/benc-data/hedgerow/internal/brand"
+	"github.com/benc-data/hedgerow/internal/netguard"
 	"github.com/benc-data/hedgerow/internal/protect"
 )
 
@@ -36,6 +37,7 @@ type session struct {
 	sr     *bufio.Reader
 	cwMu   sync.Mutex
 	ps     *protect.Session
+	guard  *netguard.Guard
 
 	mu      sync.Mutex
 	pending map[int32]*reqCtx
@@ -48,6 +50,7 @@ func newSession(srv *Server, c net.Conn) *session {
 		srv:     srv,
 		log:     srv.log.With("client", c.RemoteAddr().String()),
 		client:  c,
+		guard:   &netguard.Guard{Conn: c, Limits: srv.limits},
 		cr:      bufio.NewReaderSize(c, bufSize),
 		pending: map[int32]*reqCtx{},
 		cursors: map[int64]*collInfo{},
@@ -68,6 +71,11 @@ func (s *session) run() {
 	s.sr = bufio.NewReaderSize(up, bufSize)
 	done := make(chan error, 1)
 	go func() {
+		defer netguard.Recover(s.log, "mongo server loop", func() {
+			_ = s.client.Close()
+			_ = s.server.Close()
+			done <- errors.New("panic")
+		})
 		err := s.serverLoop()
 		_ = s.client.Close()
 		_ = s.server.Close()
@@ -105,10 +113,14 @@ func (s *session) replyError(reqID int32, msg string) error {
 // client -> server
 
 func (s *session) clientLoop() error {
-	for {
-		h, body, err := readMessage(s.cr)
+	s.guard.Handshake() // the first message must arrive promptly
+	for first := true; ; first = false {
+		h, body, err := readMessage(s.cr, s.guard)
 		if err != nil {
 			return err
+		}
+		if first {
+			s.guard.Done()
 		}
 		s.log.Debug("client message", "opcode", h.opCode)
 		switch h.opCode {
@@ -116,7 +128,12 @@ func (s *session) clientLoop() error {
 			s.log.Error("compressed message received; compression is disabled, closing connection")
 			return errors.New("unexpected OP_COMPRESSED")
 		case opQuery:
-			body = s.handleLegacyQuery(body)
+			nb, ok := s.handleLegacyQuery(body)
+			if !ok {
+				s.log.Warn("legacy OP_QUERY other than hello/isMaster refused; closing connection")
+				return errors.New("unsupported OP_QUERY")
+			}
+			body = nb
 		case opMsg:
 			out, forward, err := s.handleMsg(h, body)
 			if err != nil {
@@ -126,6 +143,11 @@ func (s *session) clientLoop() error {
 				continue
 			}
 			body = out
+		default:
+			// OP_INSERT, OP_UPDATE, OP_DELETE and other legacy opcodes would
+			// bypass the rewriter (servers up to 5.0 still execute them).
+			s.log.Warn("unsupported opcode refused; closing connection", "opcode", h.opCode)
+			return fmt.Errorf("unsupported opcode %d", h.opCode)
 		}
 		if err := writeMessage(s.server, h, body); err != nil {
 			return err
@@ -134,33 +156,47 @@ func (s *session) clientLoop() error {
 }
 
 // handleLegacyQuery applies the hello edits to an OP_QUERY handshake.
-func (s *session) handleLegacyQuery(body []byte) []byte {
+// handleLegacyQuery accepts OP_QUERY only for the hello/isMaster handshake
+// that drivers send before they switch to OP_MSG. ok is false for anything
+// else: servers up to 5.0 would execute other commands sent this way
+// without the proxy seeing them.
+func (s *session) handleLegacyQuery(body []byte) (out []byte, ok bool) {
 	q, err := parseOpQuery(body)
 	if err != nil || !strings.HasSuffix(q.coll, ".$cmd") {
-		return body
+		return nil, false
 	}
 	var doc bson.D
 	if bson.Unmarshal(q.query, &doc) != nil || len(doc) == 0 {
-		return body
+		return nil, false
 	}
 	target := &doc
-	if doc[0].Key == "$query" {
-		inner, ok := doc[0].Value.(bson.D)
-		if !ok {
-			return body
+	var inner bson.D
+	wrapped := doc[0].Key == "$query"
+	if wrapped {
+		var isDoc bool
+		if inner, isDoc = doc[0].Value.(bson.D); !isDoc {
+			return nil, false
 		}
 		target = &inner
-		defer func() { doc[0].Value = inner }()
+	}
+	if len(*target) == 0 {
+		return nil, false
+	}
+	if n := strings.ToLower((*target)[0].Key); n != "hello" && n != "ismaster" {
+		return nil, false
 	}
 	if !s.handshake(target) {
-		return body
+		return body, true
+	}
+	if wrapped {
+		doc[0].Value = inner
 	}
 	raw, err := bson.Marshal(doc)
 	if err != nil {
-		return body
+		return nil, false
 	}
 	q.query = raw
-	return q.encode()
+	return q.encode(), true
 }
 
 // handshake strips compression from hello/isMaster and captures the user
@@ -238,6 +274,18 @@ func lookup(d bson.D, key string) (any, bool) {
 	return nil, false
 }
 
+// dupKey returns a key that occurs more than once in d, or "".
+func dupKey(d bson.D) string {
+	seen := make(map[string]struct{}, len(d))
+	for _, e := range d {
+		if _, ok := seen[e.Key]; ok {
+			return e.Key
+		}
+		seen[e.Key] = struct{}{}
+	}
+	return ""
+}
+
 func set(d bson.D, key string, v any) bson.D {
 	for i, e := range d {
 		if e.Key == key {
@@ -256,6 +304,13 @@ func (s *session) register(reqID int32, rc *reqCtx) {
 
 // handleMsg processes an OP_MSG request. It returns the body to forward,
 // or forward=false when the proxy answered (or dropped) the request itself.
+// crossCollection lists commands that can read from or write to a
+// collection other than the one they are addressed to.
+var crossCollection = map[string]bool{
+	"aggregate": true, "bulkwrite": true, "explain": true, "mapreduce": true,
+	"renamecollection": true, "applyops": true, "clonecollectionascapped": true, "create": true,
+}
+
 func (s *session) handleMsg(h header, body []byte) ([]byte, bool, error) {
 	m, err := parseOpMsg(body)
 	if err != nil {
@@ -302,9 +357,17 @@ func (s *session) handleMsg(h header, body []byte) ([]byte, bool, error) {
 	}
 
 	if ci == nil {
-		if lname == "aggregate" || lname == "bulkwrite" || lname == "explain" {
-			if n := mentionsCollection(cmd, s.srv.protected[dbs]); n != "" {
-				return s.refuse(h, m, fmt.Sprintf("%s referencing protected collection %s.%s is not supported", name, dbs, n))
+		if lname == "explain" {
+			// explain wraps a command: {explain: {find: "users", filter: ...}}.
+			if inner, ok := cmd[0].Value.(bson.D); ok && len(inner) > 0 {
+				if c, ok := inner[0].Value.(string); ok && s.srv.info(dbs, c) != nil {
+					return s.refuse(h, m, fmt.Sprintf("explain on protected collection %s.%s is not supported", dbs, c))
+				}
+			}
+		}
+		if crossCollection[lname] {
+			if n := mentionsCollection(cmd, s.srv.protected); n != "" {
+				return s.refuse(h, m, fmt.Sprintf("%s referencing protected collection %s is not supported", name, n))
 			}
 			if lname == "bulkwrite" {
 				for _, seq := range m.seqs {
@@ -379,6 +442,11 @@ func (s *session) reencode(m *opMsgData, cmd bson.D) ([]byte, bool, error) {
 // collection. Kind-1 document sequences are rewritten in place.
 func (s *session) rewriteCommand(lname string, ci *collInfo, cmd bson.D, m *opMsgData) (bson.D, error) {
 	rw := s.srv.rw
+	// The rewriter reads the first occurrence of a key. Refuse duplicates
+	// rather than rely on which one the server would use.
+	if k := dupKey(cmd); k != "" {
+		return nil, reject("duplicate field %s in command on protected collection %s", k, ci.ns)
+	}
 	// docs returns the documents of field, from the command or a kind-1 section.
 	eachDoc := func(field string, fn func(bson.D) (bson.D, error)) error {
 		if v, ok := lookup(cmd, field); ok {
@@ -437,6 +505,9 @@ func (s *session) rewriteCommand(lname string, ci *collInfo, cmd bson.D, m *opMs
 		return cmd, eachDoc("documents", func(d bson.D) (bson.D, error) { return rw.transformDoc(ci, d, "") })
 	case "update":
 		return cmd, eachDoc("updates", func(st bson.D) (bson.D, error) {
+			if k := dupKey(st); k != "" {
+				return nil, reject("duplicate field %s in update statement", k)
+			}
 			q, err := filterOf(st, "q")
 			if err != nil {
 				return nil, err
@@ -457,6 +528,9 @@ func (s *session) rewriteCommand(lname string, ci *collInfo, cmd bson.D, m *opMs
 		})
 	case "delete":
 		return cmd, eachDoc("deletes", func(st bson.D) (bson.D, error) {
+			if k := dupKey(st); k != "" {
+				return nil, reject("duplicate field %s in delete statement", k)
+			}
 			q, err := filterOf(st, "q")
 			if err != nil {
 				return nil, err
@@ -540,7 +614,7 @@ func (s *session) rewriteCommand(lname string, ci *collInfo, cmd bson.D, m *opMs
 
 func (s *session) serverLoop() error {
 	for {
-		h, body, err := readMessage(s.sr)
+		h, body, err := readMessage(s.sr, nil)
 		if err != nil {
 			return err
 		}

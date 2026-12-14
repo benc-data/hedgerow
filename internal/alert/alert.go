@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/benc-data/hedgerow/internal/brand"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -73,7 +75,12 @@ func (w *Webhook) Send(ctx context.Context, ev Event) error {
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return err
+		// url.Error repeats the URL, which often carries a token.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return fmt.Errorf("webhook request failed: %w", ue.Err)
+		}
+		return errors.New("webhook request failed")
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 300 {

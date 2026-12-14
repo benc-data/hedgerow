@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/benc-data/hedgerow/internal/netguard"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -38,22 +40,26 @@ type header struct {
 	opCode     int32
 }
 
-func readMessage(r *bufio.Reader) (header, []byte, error) {
+// readMessage reads one message. g sets client read deadlines and the size
+// limit; it is nil for upstream reads.
+func readMessage(r *bufio.Reader, g *netguard.Guard) (header, []byte, error) {
 	var hb [headerLen]byte
+	g.AwaitMessage()
 	if _, err := io.ReadFull(r, hb[:]); err != nil {
 		return header{}, nil, err
 	}
+	g.InMessage()
 	h := header{
 		length:     int32(binary.LittleEndian.Uint32(hb[0:])),
 		requestID:  int32(binary.LittleEndian.Uint32(hb[4:])),
 		responseTo: int32(binary.LittleEndian.Uint32(hb[8:])),
 		opCode:     int32(binary.LittleEndian.Uint32(hb[12:])),
 	}
-	if h.length < headerLen || h.length > maxMessageLen {
+	if h.length < headerLen || int(h.length) > g.MaxMessage(maxMessageLen) {
 		return header{}, nil, fmt.Errorf("invalid message length %d", h.length)
 	}
-	body := make([]byte, h.length-headerLen)
-	if _, err := io.ReadFull(r, body); err != nil {
+	body, err := netguard.ReadBody(r, int(h.length-headerLen))
+	if err != nil {
 		return header{}, nil, err
 	}
 	return h, body, nil

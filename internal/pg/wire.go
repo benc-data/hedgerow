@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/benc-data/hedgerow/internal/netguard"
 )
 
 // maxMessageLen bounds a single protocol message (PostgreSQL's own limit
@@ -21,18 +23,21 @@ const (
 
 var errMessageTooLarge = errors.New("protocol message too large")
 
-// readMsg reads one typed message: type byte, int32 length, body.
-func readMsg(r *bufio.Reader) (byte, []byte, error) {
+// readMsg reads one typed message: type byte, int32 length, body. g sets
+// client read deadlines and the size limit; it is nil for upstream reads.
+func readMsg(r *bufio.Reader, g *netguard.Guard) (byte, []byte, error) {
 	var hdr [5]byte
+	g.AwaitMessage()
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return 0, nil, err
 	}
+	g.InMessage()
 	n := int(binary.BigEndian.Uint32(hdr[1:]))
-	if n < 4 || n > maxMessageLen {
+	if n < 4 || n > g.MaxMessage(maxMessageLen) {
 		return 0, nil, fmt.Errorf("%w: type %q length %d", errMessageTooLarge, hdr[0], n)
 	}
-	body := make([]byte, n-4)
-	if _, err := io.ReadFull(r, body); err != nil {
+	body, err := netguard.ReadBody(r, n-4)
+	if err != nil {
 		return 0, nil, err
 	}
 	return hdr[0], body, nil
