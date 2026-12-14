@@ -31,8 +31,10 @@ CREATE TABLE users (
 );`
 
 func seedEmail(i int) string { return fmt.Sprintf("User%06d@Example.com", i) }
-func seedSSN(i int) string   { return fmt.Sprintf("%03d-%02d-%04d", 100+i%800, i%100, i%10000) }
-func seedName(i int) string  { return fmt.Sprintf("Person %d Example", i) }
+func seedSSN(i int) string {
+	return fmt.Sprintf("900-%02d-%04d", i%100, i%10000) // area 900 is never issued
+}
+func seedName(i int) string { return fmt.Sprintf("Person %d Example", i) }
 
 func seedRows(t *testing.T, db *pgDB, n int) {
 	ctx := context.Background()

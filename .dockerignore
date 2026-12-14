@@ -5,5 +5,14 @@ deploy/.demo
 **/node_modules
 **/__pycache__
 *.jsonl
+*.log
 *.key
+*.key.wrapped
+*.pem
+*.crt
+*.p12
+*.pfx
 .env
+.env.*
+/hedgerow.yaml
+/hedgerow.draft.yaml

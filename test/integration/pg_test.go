@@ -406,7 +406,7 @@ func TestPGTamperedValue(t *testing.T) {
 	p := startProxy(t, db, proxyOpts{})
 	ctx := context.Background()
 	c := connect(t, p.pgDSN(db, "app_rw", "app_rw"), pgx.QueryExecModeCacheStatement)
-	if _, err := c.Exec(ctx, "INSERT INTO users (email, ssn) VALUES ($1, $2)", "t@x.org", "111-22-3333"); err != nil {
+	if _, err := c.Exec(ctx, "INSERT INTO users (email, ssn) VALUES ($1, $2)", "t@x.org", "900-22-3333"); err != nil {
 		t.Fatal(err)
 	}
 	admin := db.admin(t)
