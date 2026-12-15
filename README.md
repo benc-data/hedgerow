@@ -214,6 +214,8 @@ Community Server, with canaries and per-caller views. Acra and CipherStash are m
 and CipherStash supports richer queries on encrypted data; check their docs if you need
 ranges or text search.
 
+More detail, including when to choose each tool, is in [docs/comparison.md](docs/comparison.md).
+
 ## Documentation
 
 - [Policy reference](docs/policy-reference.md)
@@ -222,6 +224,7 @@ ranges or text search.
   still learn
 - [Security review](docs/security-review.md)
 - [Limitations](docs/limitations.md)
+- [Comparison with other tools](docs/comparison.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Real-world test](docs/realworld-test.md): Synthea patient records with a web app, pgweb
   and warehouse queries ([run it yourself](examples/synthea/))
