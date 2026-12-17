@@ -1,5 +1,8 @@
-// Command hedgerow-proxy sits between applications and PostgreSQL or
-// MongoDB, encrypting configured fields.
+// Command hedgerow-proxy is a field-level encryption proxy for PostgreSQL and
+// MongoDB. It sits on the wire, encrypts configured fields with AES-256-GCM
+// before they are stored, decrypts them for callers allowed to see them, and
+// rewrites exact-match lookups to blind indexes. Applications keep their
+// drivers and queries; only the connection string changes.
 package main
 
 import (

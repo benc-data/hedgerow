@@ -1,0 +1,89 @@
+# Hedgerow: full summary
+
+> Hedgerow is a free, open-source (Apache-2.0) field-level encryption proxy for PostgreSQL and MongoDB, written in Go. It sits between applications and the database and encrypts the fields you choose (for example emails, SSNs, names and addresses) with AES-256-GCM before they are stored. It decrypts them on the way back only for database users allowed to see them. Applications keep their drivers, ORMs and queries; only the connection string changes. Status: beta (v0.1.0-beta.2). It has not had an independent security review.
+
+- Source: https://github.com/benc-data/hedgerow
+- Website: https://hedgerowdb.com
+- License: Apache-2.0
+- Docker image: ghcr.io/benc-data/hedgerow:0.1.0-beta.2 (linux/amd64 and linux/arm64)
+- Author: Ben Cunningham (GitHub benc-data). Built alongside Claude Code; humans review and own every change.
+
+## What problem it solves
+
+Disk or volume encryption protects a stolen drive, but not a database login, a backup or a dump, where the data is already readable. Hedgerow encrypts selected fields before they reach the database, so pg_dump, mongodump, replicas and disk images hold only ciphertext for those fields, and a database admin reading the tables sees ciphertext.
+
+## How it works
+
+- The proxy speaks the PostgreSQL wire protocol (simple and extended query, prepared statements) and the MongoDB OP_MSG wire protocol.
+- A policy file (hedgerow.yaml) lists which fields to encrypt, which get a blind index, and what each database user (caller) may see.
+- Protected values are encrypted with AES-256-GCM, with a separate key per column derived from one 256-bit root key. Each value is bound to its column.
+- Exact-match lookups are rewritten to blind indexes (HMAC-SHA256), so WHERE email = $1, IN lists, find({email}) and unique constraints keep working.
+- The root key is kept in a local key file or in AWS KMS.
+
+## Features
+
+- Per-caller views: plaintext, masked (for example j***@example.com) or ciphertext, chosen per database user.
+- Canaries: decoy rows or documents. Reading one through the proxy sends a webhook alert (for example to Slack) within about a second.
+- Per-caller decrypt rate limits, which slow bulk decryption.
+- A JSON audit log recording who decrypted which fields (names and counts, never values).
+- Migration CLI: hedgerow scan, prepare, backfill, verify and rollback, designed to run alongside live traffic. rollback decrypts everything and restores the original types and constraints.
+- TLS on both hops, with hybrid post-quantum key exchange (X25519MLKEM768) where both ends support it: clients, PostgreSQL 18 with OpenSSL 3.5, and MongoDB 9. MongoDB 8 uses classical key exchange. TLS is off by default.
+- Tested drivers: pgx, psycopg 3 with SQLAlchemy, node-postgres and psql for PostgreSQL; the Go driver, pymongo and the Node driver for MongoDB.
+
+## Limits (read before using real data)
+
+- Exact match only on protected fields. Ranges, LIKE/regex, sorting, grouping, DISTINCT, aggregates and functions on protected fields are refused with a database error.
+- PostgreSQL COPY, MERGE, CREATE TABLE AS, INSERT ... SELECT and SQL-level PREPARE/EXECUTE are refused on protected tables. Views, rules and inheritance over protected tables are refused.
+- MongoDB aggregate (and so countDocuments and change streams), count, distinct, mapReduce and pipeline updates are refused on protected collections.
+- Protected values must be text or BSON strings.
+- MongoDB is tested against a standalone server with directConnection=true. Replica sets and sharded clusters are untested.
+- PostgreSQL: one database per proxy. One root key per proxy, with no rotation command yet.
+- The database can still learn equality and frequency (equal values share a blind index), approximate length, and access patterns.
+- It does not protect against a compromised proxy host (which holds the key) or a compromised application.
+- Ciphertexts can be swapped between rows of the same column.
+- Apps that bypass the proxy write plaintext, so direct database access must be locked down.
+- Observe mode does not encrypt anything; it only reports what would be refused.
+
+Full list: https://github.com/benc-data/hedgerow/blob/main/docs/limitations.md and https://hedgerowdb.com/limitations/
+Threat model: https://github.com/benc-data/hedgerow/blob/main/docs/threat-model.md
+
+## Performance
+
+In the project's own benchmark (16 clients, 60 seconds, each transaction inserts a user and selects it by email, all on one laptop), added p95 latency was about +1.8 ms for PostgreSQL and +1.3 ms for MongoDB. Throughput through the proxy was 9,951 vs 25,761 TPS direct (PostgreSQL) and 13,542 vs 25,855 TPS direct (MongoDB). No tuning has been done yet.
+Details: https://github.com/benc-data/hedgerow/blob/main/docs/benchmarks.md
+
+## Comparison with other tools
+
+| | Hedgerow | Acra | CipherStash Proxy | MongoDB CSFLE / Queryable Encryption | pgcrypto |
+| --- | --- | --- | --- | --- | --- |
+| License | Apache-2.0 | Apache-2.0 (Community Edition) | PolyForm Internal Use 1.0.0 (source-available) | Driver feature; automatic encryption needs Enterprise or Atlas | PostgreSQL License |
+| Databases | PostgreSQL, MongoDB | PostgreSQL, MySQL and compatibles (proxy); MongoDB through its API service | PostgreSQL | MongoDB | PostgreSQL |
+| Where encryption happens | Proxy, on the wire | Proxy, or through its API service | Proxy | Client driver | Inside the database server |
+| Queries on encrypted fields | Exact match | Exact match | Exact, range, ordering, token text match, JSON | Equality, range, prefix, suffix, substring (Queryable Encryption) | Anything, after decrypting in SQL |
+| Decoy records that alert | Yes (canaries) | Yes (poison records) | No | No | No |
+| Maturity | Beta, no independent review | Mature, with an Enterprise edition | Commercial product | Part of MongoDB | Part of PostgreSQL |
+
+- Choose Acra for MySQL, a mature tool, or commercial support.
+- Choose CipherStash Proxy for range, ordering or text queries on encrypted PostgreSQL columns.
+- Choose MongoDB's own encryption on Atlas or Enterprise.
+- Choose pgcrypto for a few values in one app where you control every query.
+- Choose Hedgerow for one OSI-licensed wire proxy covering PostgreSQL and MongoDB Community Server, with per-caller views and canaries, if you can accept beta software and exact-match-only lookups.
+
+Comparison: https://hedgerowdb.com/compare/ and https://github.com/benc-data/hedgerow/blob/main/docs/comparison.md
+
+## Try it
+
+    git clone https://github.com/benc-data/hedgerow.git
+    cd hedgerow
+    make demo
+
+The demo needs Docker. It starts PostgreSQL 17, MongoDB 8 and a sample app, migrates data through the proxy while the app runs, shows that dumps contain only ciphertext, trips a canary alert, and rolls back.
+
+## Links
+
+- Limitations: https://hedgerowdb.com/limitations/
+- PostgreSQL field encryption guide: https://hedgerowdb.com/postgresql-field-encryption/
+- MongoDB field encryption guide: https://hedgerowdb.com/mongodb-field-encryption/
+- Post-quantum database encryption guide: https://hedgerowdb.com/post-quantum-database-encryption/
+- Article: What a field-encryption proxy can and can't hide from your database: https://dev.to/benc-data/what-a-field-encryption-proxy-can-and-cant-hide-from-your-database-15ac
+- Security policy: https://github.com/benc-data/hedgerow/blob/main/SECURITY.md

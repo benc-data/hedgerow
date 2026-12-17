@@ -1,0 +1,79 @@
+name: Bug report
+description: Something does not work as documented
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. During the beta, driver and ORM mismatches are especially useful.
+
+        Never include protected values, keys, passwords, or connection strings with
+        credentials. The proxy logs message types and field names, never values.
+        See [CONTRIBUTING.md](https://github.com/benc-data/hedgerow/blob/main/CONTRIBUTING.md).
+  - type: input
+    id: version
+    attributes:
+      label: Hedgerow / proxy version
+      description: Docker image tag (for example `0.1.0-beta.2`) or git commit. The binaries do not print a version yet.
+      placeholder: ghcr.io/benc-data/hedgerow:0.1.0-beta.2
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - PostgreSQL
+        - MongoDB
+        - both
+    validations:
+      required: true
+  - type: input
+    id: db-version
+    attributes:
+      label: Database version
+      description: Server version as reported by the database.
+      placeholder: PostgreSQL 17.4 / MongoDB 8.0
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver or client
+      description: Name and version (for example pgx v5.13, psycopg 3.2 + SQLAlchemy 2.0, node-postgres 8.x, pymongo 4.x, Go mongo-driver, psql, mongosh).
+      placeholder: pgx v5.13.0
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Proxy mode
+      options:
+        - enforce
+        - observe
+        - not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got. Replace any values in statements with placeholders.
+    validations:
+      required: true
+  - type: textarea
+    id: statement
+    attributes:
+      label: Statement or command
+      description: The SQL or MongoDB command, with values replaced. For example `WHERE email = $1`, not a real address.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Proxy logs
+      description: Run with `-log-level debug` if you can. Redact secrets. Do not paste protected values.
+      render: text
+    validations:
+      required: false

@@ -1,0 +1,43 @@
+name: Feature request
+description: A statement that should work, or another change you need
+title: "[feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The most useful requests during the beta are query patterns the proxy
+        refuses today that you need in production. Check
+        [docs/limitations.md](https://github.com/benc-data/hedgerow/blob/main/docs/limitations.md)
+        first; many gaps are deliberate.
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - PostgreSQL
+        - MongoDB
+        - both
+        - neither / operations
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you cannot do today, and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: A query pattern, policy option, or other change. Values replaced with placeholders.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+    validations:
+      required: false

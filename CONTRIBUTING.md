@@ -2,9 +2,10 @@
 
 Thanks for trying Hedgerow. During the beta, the most useful contributions are:
 
-- **Bug reports**, especially driver or ORM incompatibilities. Include the driver and its
-  version, the statement (with values replaced), and the proxy log at `-log-level debug`.
-  The proxy logs message types and field names, never values.
+- **Bug reports**, especially driver or ORM incompatibilities. Please use the bug report
+  template: it asks for the proxy version (image tag or commit), the driver and its
+  version, and the database version. Include the statement (with values replaced) and the
+  proxy log at `-log-level debug`. The proxy logs message types and field names, never values.
 - **Statements that are refused but should work.** Tell us the query pattern and why you
   need it.
 - **Pull requests** with tests.

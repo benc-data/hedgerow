@@ -2,12 +2,17 @@
 
 **Field-level encryption for PostgreSQL and MongoDB, without changing your app.**
 
-Hedgerow is an open-source (Apache-2.0) proxy that sits between your applications and
-PostgreSQL or MongoDB.
+Hedgerow is an open-source (Apache-2.0) proxy, written in Go, that sits between your
+applications and PostgreSQL or MongoDB.
 It encrypts the fields you choose (emails, SSNs, names, addresses) before they reach
 the database, decrypts them on the way back for callers allowed to see them, and keeps
 exact-match lookups working through blind indexes. Your app keeps its driver and its SQL or
 queries. Only the connection string changes.
+
+Website: [hedgerowdb.com](https://hedgerowdb.com) ·
+[How it compares with Acra, CipherStash, MongoDB CSFLE and pgcrypto](docs/comparison.md) ·
+[Limitations](docs/limitations.md) ·
+[What it can and can't hide (dev.to)](https://dev.to/benc-data/what-a-field-encryption-proxy-can-and-cant-hide-from-your-database-15ac)
 
 - **Dumps and backups show only ciphertext.** `pg_dump`, `mongodump`, replicas and disk
   images never see protected plaintext.
@@ -174,8 +179,8 @@ hedgerow decoy plant --collection app.customers --count 5
 hedgerow decoy list  --table public.users
 ```
 
-Canaries look like real rows, even at rest. Anyone who reads one triggers a
-`canary_read` alert.
+Canaries look like real rows, even at rest. Anyone who reads one through the
+proxy triggers a `canary_read` alert.
 
 ### Undo
 

@@ -1,6 +1,7 @@
-// Command hedgerow scans, migrates and plants decoys in databases protected
-// by hedgerow-proxy. It connects to the databases directly and never prints
-// a protected value.
+// Command hedgerow is the migration CLI for databases protected by
+// hedgerow-proxy. It scans for personal data, prepares schema, backfills
+// ciphertext, verifies, plants canary decoys, and rolls back. It connects to
+// the databases directly and never prints a protected value.
 package main
 
 import (

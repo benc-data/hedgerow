@@ -1,5 +1,6 @@
-// Command alert-sink is a tiny webhook receiver for the demo. It prints every
-// POST body it receives and serves the most recent ones at GET /events.
+// Command alert-sink is a tiny webhook receiver for the Hedgerow demo. It
+// prints every POST body it receives and serves the most recent ones at
+// GET /events. It is not a production alert sink.
 package main
 
 import (
