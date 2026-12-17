@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/benc-data/hedgerow/security/advisories/new
+    about: Report security issues privately, not as a public issue. See SECURITY.md.
+  - name: Known limitations
+    url: https://github.com/benc-data/hedgerow/blob/main/docs/limitations.md
+    about: Check this list before filing a bug for a refused query pattern.

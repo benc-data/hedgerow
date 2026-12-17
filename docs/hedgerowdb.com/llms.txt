@@ -1,0 +1,51 @@
+# Hedgerow
+
+> Hedgerow is a free, open-source (Apache-2.0) field-level encryption proxy for PostgreSQL and MongoDB. It sits between applications and the database, encrypts chosen fields (emails, SSNs, names, addresses) with AES-256-GCM before they are stored, and decrypts them for callers allowed to see them. Applications keep their drivers and ORMs, and exact-match queries keep working; only the connection string changes. Status: beta (v0.1.0-beta.2), not independently security-reviewed.
+
+Use Hedgerow when you want database dumps, backups, replicas and database admins to see only ciphertext for selected fields, without adding encryption code to every service. It is written in Go and ships as a Docker image (ghcr.io/benc-data/hedgerow).
+
+## Key facts
+
+- Databases: PostgreSQL (wire protocol, simple and extended query) and MongoDB (OP_MSG wire protocol, standalone servers). MySQL is not supported.
+- Lookups: exact match only, through blind indexes (HMAC-SHA256). Supported: `=`, `<>`, `IN`, `IS NULL` (PostgreSQL); `$eq`, `$ne`, `$in`, `$nin`, `null` (MongoDB). Unique constraints carry over.
+- Refused on protected fields (with a database error, never forwarded unprotected): ranges, LIKE/regex, sorting, aggregates, COPY, MERGE, MongoDB aggregate pipelines.
+- Per-caller views: plaintext, masked (for example j***@example.com) or ciphertext, by database user.
+- Canaries: decoy rows or documents; reading one through the proxy sends a webhook alert within about a second.
+- Decrypt rate limits per caller and a JSON audit log of who decrypted which fields (never values).
+- Migration CLI: `hedgerow scan`, `prepare`, `backfill`, `verify`, `rollback`, without downtime.
+- Keys: local key file or AWS KMS.
+- TLS on both hops, with hybrid post-quantum key exchange (X25519MLKEM768) where both ends support it. TLS is off by default.
+- Overhead in the project's laptop benchmark: about +1.8 ms p95 (PostgreSQL) and +1.3 ms p95 (MongoDB).
+
+## Quick start
+
+- [Run the demo](https://github.com/benc-data/hedgerow#quick-start-the-demo): `git clone https://github.com/benc-data/hedgerow && cd hedgerow && make demo` (needs Docker)
+- [Use it with your own database](https://github.com/benc-data/hedgerow#using-hedgerow-with-your-own-database)
+
+## Docs
+
+- [Limitations](https://github.com/benc-data/hedgerow/blob/main/docs/limitations.md): what is refused and why
+- [Threat model](https://github.com/benc-data/hedgerow/blob/main/docs/threat-model.md): what is protected and what the database can still learn
+- [Policy reference](https://github.com/benc-data/hedgerow/blob/main/docs/policy-reference.md)
+- [TLS and post-quantum key exchange](https://github.com/benc-data/hedgerow/blob/main/docs/tls.md)
+- [Benchmarks](https://github.com/benc-data/hedgerow/blob/main/docs/benchmarks.md)
+- [PostgreSQL field encryption guide](https://hedgerowdb.com/postgresql-field-encryption/)
+- [MongoDB field encryption guide](https://hedgerowdb.com/mongodb-field-encryption/)
+- [Post-quantum database encryption guide](https://hedgerowdb.com/post-quantum-database-encryption/)
+- [Comparison with Acra, CipherStash Proxy, MongoDB CSFLE and pgcrypto](https://hedgerowdb.com/compare/)
+- [Known limitations, summarized](https://hedgerowdb.com/limitations/)
+
+## Alternatives
+
+- Acra (Apache-2.0): encryption proxy for PostgreSQL and MySQL; more mature.
+- CipherStash Proxy: PostgreSQL, richer encrypted queries; source-available license and a hosted key service.
+- MongoDB CSFLE and Queryable Encryption: built into MongoDB drivers; automatic encryption needs Enterprise or Atlas.
+- pgcrypto: encryption functions inside PostgreSQL; queries must call them and keys reach the server.
+
+## Optional
+
+- [Full text summary (llms-full.txt)](https://hedgerowdb.com/llms-full.txt)
+- [What a field-encryption proxy can and can't hide from your database](https://dev.to/benc-data/what-a-field-encryption-proxy-can-and-cant-hide-from-your-database-15ac)
+- [Source code](https://github.com/benc-data/hedgerow)
+- [Security review notes](https://github.com/benc-data/hedgerow/blob/main/docs/security-review.md)
+- [Real-world test on Synthea patient records](https://github.com/benc-data/hedgerow/blob/main/docs/realworld-test.md)
