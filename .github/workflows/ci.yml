@@ -59,3 +59,72 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: make demo
         run: make demo
+
+  # Covers Dependabot docker bumps under examples/synthea/app (e.g. python base image).
+  synthea-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build examples/synthea/app image
+        run: docker build -t synthea-app ./examples/synthea/app
+      - name: Compile and import sanity check
+        run: |
+          docker run --rm \
+            -e DATABASE_URL=postgresql://ci:ci@127.0.0.1/ci \
+            synthea-app \
+            python -c 'import compileall,sys,fastapi,uvicorn,jinja2,multipart,psycopg,psycopg_pool,httpx,duckdb,main,load,warehouse,uitest; assert compileall.compile_dir("/app", quiet=1, force=True); print("python", sys.version.split()[0]); print("fastapi", fastapi.__version__); print("duckdb", duckdb.__version__); print("psycopg", psycopg.__version__); print("imports_ok")'
+
+  workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          version=1.7.12
+          case "$(uname -m)" in
+            x86_64)
+              archive="actionlint_${version}_linux_amd64.tar.gz"
+              sha256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+              ;;
+            aarch64)
+              archive="actionlint_${version}_linux_arm64.tar.gz"
+              sha256=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+              ;;
+            *)
+              echo "unsupported arch: $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o /tmp/actionlint.tgz
+          echo "${sha256}  /tmp/actionlint.tgz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tgz -C /tmp actionlint
+          sudo install -m 0755 /tmp/actionlint /usr/local/bin/actionlint
+          actionlint -version
+      - name: Lint GitHub Actions workflows
+        run: actionlint -color
+
+  # Exercises the same Docker Actions as .github/workflows/release.yml without
+  # publishing. Keep these SHAs in lockstep with release.yml so Dependabot bumps
+  # are actually run by CI. type=sha is extra so pull_request / branch runs still
+  # produce a tag (release.yml is tag-only).
+  release-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+            type=sha
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
